@@ -2,6 +2,7 @@ import {
   AGENT_ACTOR_SOURCE,
   ALLOW_EVERYONE,
   EVENT_KINDS,
+  NO_LONGER_YOURS,
   PERSON_ACTOR_KIND,
   PULL_REQUEST_ACTION_TEXT,
   TRIGGER_KINDS,
@@ -9,6 +10,7 @@ import {
   TRIGGER_SENDER_NAME,
   TRIGGER_SOURCE,
 } from "../constants/onepm.mjs";
+import { flatLine, oneLine } from "./oneLine.mjs";
 
 const MENTION_TAG = /<kaneo-mention\b([^>]*)>([\s\S]*?)<\/kaneo-mention>/gi;
 const LABEL_ATTRIBUTE = /\blabel="([^"]*)"/i;
@@ -45,10 +47,15 @@ export const taskKeyOf = (projectSlug, number) =>
     ? `${projectSlug.toUpperCase()}-${number}`
     : null;
 
-// A status or pull request event OnePM sent for a trigger an admin set on a
-// task assigned to the agent.
+// An event OnePM sent itself: a status or pull request trigger an admin set
+// on a task assigned to the agent, or the task was taken from it.
 export const isTriggerEvent = (event) =>
   event?.actorSource === TRIGGER_SOURCE && TRIGGER_KINDS.includes(event.kind);
+
+// A task the agent had was assigned to someone else or left unassigned, as
+// OnePM said.
+export const isReassigned = (event) =>
+  isTriggerEvent(event) && event.kind === EVENT_KINDS.reassigned;
 
 // Whether the event asks the agent something. finished/unassigned and other
 // kinds don't, and neither does anything the agent did itself. A trigger may
@@ -109,16 +116,21 @@ const ACTION_BY_KIND = {
   [EVENT_KINDS.comment]: "commented",
 };
 
+// The title is written by workspace members and also names the chat: it
+// may not add a line.
 export const taskLabel = (event, details) =>
-  [details.taskKey && `[${details.taskKey}]`, details.taskTitle]
+  [details.taskKey && `[${details.taskKey}]`, flatLine(details.taskTitle)]
     .filter(Boolean)
     .join(" ") || `Task ${event.taskId}`;
 
+// A trigger skips the allowlist: names in it are kept to one short line.
 const statusLines = (event, actorName) => {
   const { from, to } = event.status ?? {};
-  const target = to ?? "another status";
-  const route = from ? `from ${from} to ${target}` : `to ${target}`;
-  return [actorName ? `${actorName} moved it ${route}.` : `It moved ${route}.`];
+  const target = oneLine(to) || "another status";
+  const origin = oneLine(from);
+  const route = origin ? `from ${origin} to ${target}` : `to ${target}`;
+  const actor = oneLine(actorName);
+  return [actor ? `${actor} moved it ${route}.` : `It moved ${route}.`];
 };
 
 // Only what OnePM knows. A trigger skips the allowlist, so the title and
@@ -135,12 +147,29 @@ const pullRequestLines = ({ pullRequest }) => {
   ].filter(Boolean);
 };
 
+// The task is no longer the agent's: say so plainly, so its work there
+// stops. Names are written by workspace members and this notice skips the
+// allowlist: each is kept to one short, quoted line.
+const quotedName = (name) => `"${oneLine(name).replaceAll('"', "'")}"`;
+
+const reassignedLines = ({ assignee }, actorName) => {
+  const to = assignee ? quotedName(assignee.name ?? assignee.id) : null;
+  const actor = oneLine(actorName) ? quotedName(actorName) : null;
+  const moved = actor
+    ? `${actor} ${to ? `assigned it to ${to}` : "removed you as its assignee"}.`
+    : `It was ${to ? `assigned to ${to}` : "left unassigned"}.`;
+  return [moved, NO_LONGER_YOURS];
+};
+
 const linesOf = (event, details) => {
   if (event.kind === EVENT_KINDS.status) {
     return statusLines(event, details.actorName);
   }
   if (event.kind === EVENT_KINDS.pullRequest) return pullRequestLines(event);
-  const who = details.actorName || event.actorId || "Someone";
+  if (event.kind === EVENT_KINDS.reassigned) {
+    return reassignedLines(event, details.actorName);
+  }
+  const who = oneLine(details.actorName) || event.actorId || "Someone";
   const text = readableText(details.text);
   return [
     `${who} ${ACTION_BY_KIND[event.kind] ?? event.kind}${text ? ":" : "."}`,
@@ -149,7 +178,8 @@ const linesOf = (event, details) => {
 };
 
 // details: { taskKey, taskTitle, actorName, text } as far as they're known.
-// Status and pull request events also carry `status` or `pullRequest`.
+// Status, pull request and reassigned events also carry `status`,
+// `pullRequest` or `assignee`.
 // Returns the message body OpenClaw gives the agent, plus the facts its
 // context needs.
 export const formatEvent = (event, details) => {
@@ -162,7 +192,9 @@ export const formatEvent = (event, details) => {
     chatId: event.taskId,
     chatLabel: label,
     senderId: trigger ? TRIGGER_SENDER_ID : event.actorId,
-    senderName: trigger ? TRIGGER_SENDER_NAME : details.actorName || null,
+    senderName: trigger
+      ? TRIGGER_SENDER_NAME
+      : oneLine(details.actorName) || null,
     messageId: String(event.id),
     timestamp: Number.isFinite(createdAt) ? createdAt : Date.now(),
   };

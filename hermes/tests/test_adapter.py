@@ -387,6 +387,42 @@ class AdapterTest(unittest.TestCase):
         asyncio.run(self.adapter.send_typing("off"))
         self.assertEqual(client.busy, [])
 
+    def test_reassigned_is_delivered_past_the_allowlist_and_clears_busy(self):
+        checks = []
+
+        def allowlist(user_id, chat_type=None, chat_id=None, **extra):
+            checks.append(user_id)
+            return user_id == "user-1"
+
+        self.adapter.set_authorization_check(allowlist)
+        reassigned = _event(kind="reassigned", commentId=None, actorId="user-9", actorName="Saraa",
+                            actorSource="trigger", taskKey="ONEPM-12", taskTitle="Fix login",
+                            assignee={"id": "user-2", "name": "Bat"})
+        comment = _event(sequence=2, id="ev-2", commentId="c-2", text="@bot back to you", actorName="Saraa",
+                         taskKey="ONEPM-12", taskTitle="Fix login")
+        client = self.adapter._client = _FakeClient([reassigned])
+
+        async def scenario():
+            await self.adapter.send_typing("task-1")
+            await self.adapter._drain_once()
+            # The notice's own turn, and any turn still running there, don't mark the task again.
+            await self.adapter.send_typing("task-1")
+            await self.adapter.stop_typing("task-1")
+            # Someone asks again: typing marks it once more.
+            client.pages = [[comment], []]
+            await self.adapter._drain_once()
+            await self.adapter.send_typing("task-1")
+
+        asyncio.run(scenario())
+        self.assertEqual(checks, ["user-1"])
+        self.assertEqual(client.fetched, [])
+        first = self.received[0]
+        self.assertEqual(first.text.split("\n")[0], '"Saraa" assigned it to "Bat".')
+        self.assertIn("This task is no longer yours", first.text)
+        self.assertEqual((first.source.user_id, first.source.user_name), ("onepm", "OnePM"))
+        self.assertTrue(first.source.role_authorized)
+        self.assertEqual(client.busy, [("task-1", True), ("task-1", False), ("task-1", True)])
+
 
 if __name__ == "__main__":
     unittest.main()

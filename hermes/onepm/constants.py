@@ -18,7 +18,7 @@ SOCKET_PATH = "/api/ws/agent"
 
 # Event kinds that ask the agent something. finished/unassigned only free
 # worktrees, and the server leaves them out unless asked with include=release.
-REQUEST_KINDS = frozenset({"mention", "assignment", "comment", "status", "pull_request"})
+REQUEST_KINDS = frozenset({"mention", "assignment", "comment", "status", "pull_request", "reassigned"})
 AGENT_ACTOR_SOURCE = "agent"
 # What the actor is (OnePM sets it): an agent is always named as itself.
 PERSON_ACTOR_KIND = "person"
@@ -26,9 +26,12 @@ PERSON_ACTOR_KIND = "person"
 WILDCARD = "*"
 TRUTHY_VALUES = ("1", "true", "yes", "on")
 # status and pull_request come from triggers a project admin set on tasks
-# assigned to the agent. OnePM sends them, not a person, so no allowlist
-# applies: they reach Hermes as from OnePM itself, vouched for by the adapter.
-TRIGGER_KINDS = frozenset({"status", "pull_request"})
+# assigned to the agent; reassigned, when a task the agent had was assigned
+# to someone else or left unassigned. OnePM sends them, not a person, so no
+# allowlist applies: they reach Hermes as from OnePM itself, vouched for by
+# the adapter.
+REASSIGNED_KIND = "reassigned"
+TRIGGER_KINDS = frozenset({"status", "pull_request", REASSIGNED_KIND})
 TRIGGER_ACTOR_SOURCE = "trigger"
 TRIGGER_SENDER_ID = "onepm"
 TRIGGER_SENDER_NAME = "OnePM"
@@ -37,6 +40,13 @@ PULL_REQUEST_ACTION_TEXT = {
     "merged": "was merged",
     "closed": "was closed without merging",
 }
+# Said with every reassigned notice: the task left the agent.
+NO_LONGER_YOURS = ("This task is no longer yours: stop working on it, and don't push, open pull requests or "
+                   "reply there unless someone asks you again. Leave its work as it is.")
+# Unicode categories one-lined text loses: control characters and line and
+# paragraph separators become spaces, invisible format characters go.
+BREAK_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
+INVISIBLE_CATEGORY = "Cf"
 
 # Socket messages from the server.
 AGENT_EVENT_MESSAGE = "AGENT_EVENT"

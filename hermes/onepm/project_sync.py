@@ -12,7 +12,8 @@ import time
 from typing import Callable, Optional
 
 from .constants import CONTEXT_MAX_REPOSITORIES, PROJECT_SYNC_INTERVAL_SECONDS, PROJECT_SYNC_WAIT_SECONDS
-from .project_context import RepositoryEntry, format_project_context, one_line
+from .one_line import one_line
+from .project_context import RepositoryEntry, format_project_context
 from .repo_clones import RepositoryClones, repository_names
 
 logger = logging.getLogger(__name__)

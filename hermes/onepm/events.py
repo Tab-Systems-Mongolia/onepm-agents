@@ -21,7 +21,9 @@ from .constants import (
     LABEL_ATTRIBUTE_PATTERN,
     LINE_BREAK_TAG_PATTERN,
     MENTION_TAG_PATTERN,
+    NO_LONGER_YOURS,
     PULL_REQUEST_ACTION_TEXT,
+    REASSIGNED_KIND,
     REQUEST_KINDS,
     TRIGGER_ACTOR_SOURCE,
     TRIGGER_KINDS,
@@ -30,6 +32,7 @@ from .constants import (
     UNNAMED_MENTION,
     WILDCARD,
 )
+from .one_line import flat_line, one_line
 
 _MENTION_TAG = re.compile(MENTION_TAG_PATTERN, re.IGNORECASE)
 _LABEL_ATTRIBUTE = re.compile(LABEL_ATTRIBUTE_PATTERN, re.IGNORECASE)
@@ -76,16 +79,41 @@ def is_request(event: dict, agent_id: str) -> bool:
 
 
 def is_trigger(event: dict) -> bool:
-    """A status or pull request event OnePM sent for a trigger an admin set."""
+    """An event OnePM sent itself: a status or pull request trigger an admin set, or the task was
+    assigned to someone else."""
     return event.get("actorSource") == TRIGGER_ACTOR_SOURCE and event.get("kind") in TRIGGER_KINDS
 
 
+def is_reassigned(event: dict) -> bool:
+    """A task the agent had was assigned to someone else or left unassigned, as OnePM said."""
+    return is_trigger(event) and event.get("kind") == REASSIGNED_KIND
+
+
+# A trigger is vouched for, so the names in it (written by workspace members) are kept to one short line.
 def _status_text(event: dict) -> str:
     status = event.get("status") or {}
-    target = status.get("to") or "another status"
-    route = f"from {status['from']} to {target}" if status.get("from") else f"to {target}"
-    actor = event.get("actorName")
+    target = one_line(status.get("to")) or "another status"
+    origin = one_line(status.get("from"))
+    route = f"from {origin} to {target}" if origin else f"to {target}"
+    actor = one_line(event.get("actorName"))
     return f"{actor} moved this task {route}." if actor else f"This task moved {route}."
+
+
+def _quoted_name(name) -> str:
+    one = one_line(name).replace('"', "'")
+    return f'"{one}"'
+
+
+def _reassigned_text(event: dict) -> str:
+    # The task is no longer the agent's: say so plainly, so its work there stops.
+    assignee = event.get("assignee")
+    to = _quoted_name(assignee.get("name") or assignee.get("id")) if isinstance(assignee, dict) else None
+    actor = _quoted_name(event["actorName"]) if one_line(event.get("actorName")) else None
+    if actor:
+        moved = f"{actor} assigned it to {to}." if to else f"{actor} removed you as its assignee."
+    else:
+        moved = f"It was assigned to {to}." if to else "It was left unassigned."
+    return f"{moved}\n{NO_LONGER_YOURS}"
 
 
 def _pull_request_text(event: dict) -> str:
@@ -102,6 +130,8 @@ def _pull_request_text(event: dict) -> str:
 
 
 def trigger_text(event: dict) -> str:
+    if event.get("kind") == REASSIGNED_KIND:
+        return _reassigned_text(event)
     return _status_text(event) if event.get("kind") == "status" else _pull_request_text(event)
 
 
@@ -154,7 +184,8 @@ def task_key(task: Optional[dict], project_slug: Optional[str]) -> Optional[str]
 
 
 def chat_name(key: Optional[str], title: Optional[str], task_id: str) -> str:
-    return " ".join(part for part in (key, title) if part) or task_id
+    """The task key and title; a workspace member wrote the title, so it is kept to one line."""
+    return " ".join(part for part in (key, flat_line(title)) if part) or task_id
 
 
 def _parse_time(value) -> datetime.datetime:
@@ -203,7 +234,7 @@ def to_inbound(event: dict, task: Optional[dict], comment: Optional[dict],
         chat_id=task_id,
         chat_name=chat_name(key, title, task_id),
         user_id=str(actor_id) if actor_id else None,
-        user_name=event.get("actorName") or user.get("name") or actor_id,
+        user_name=one_line(event.get("actorName") or user.get("name")) or actor_id,
         text=text,
         message_id=str(event.get("commentId") or event["id"]),
         is_bot=is_agent_actor(event),

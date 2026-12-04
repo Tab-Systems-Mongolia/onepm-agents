@@ -6,13 +6,13 @@ read as an instruction.
 """
 
 import json
-import re
 from typing import Callable, NamedTuple, Optional, Sequence
 
 from .constants import (
-    CLONES_NOTE, CONTEXT_MAX_REPOSITORIES, CONTEXT_MAX_STATUSES, CONTEXT_NAME_MAX_LENGTH, PROJECT_CONTEXT_HEADING,
-    PROJECT_CONTEXT_NOTE, PROJECT_DATA_BEGIN, PROJECT_DATA_END,
+    CLONES_NOTE, CONTEXT_MAX_REPOSITORIES, CONTEXT_MAX_STATUSES, PROJECT_CONTEXT_HEADING, PROJECT_CONTEXT_NOTE,
+    PROJECT_DATA_BEGIN, PROJECT_DATA_END,
 )
+from .one_line import one_line
 
 
 class RepositoryEntry(NamedTuple):
@@ -20,12 +20,6 @@ class RepositoryEntry(NamedTuple):
     name: str
     # Where the agent's tools find the clone; None while there's no local copy.
     path: Optional[str]
-
-
-def one_line(value) -> str:
-    """Workspace-written text goes into the prompt as one short line."""
-    text = re.sub(r"\s+", " ", "" if value is None else str(value)).strip()
-    return f"{text[:CONTEXT_NAME_MAX_LENGTH]}…" if len(text) > CONTEXT_NAME_MAX_LENGTH else text
 
 
 def quoted(value) -> str:

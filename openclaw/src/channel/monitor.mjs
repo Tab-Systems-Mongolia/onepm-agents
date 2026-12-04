@@ -5,6 +5,7 @@ import {
   SELF_RETRY_MS,
   STATE_SUBDIR,
 } from "../constants/onepm.mjs";
+import { isReassigned } from "../lib/eventMessage.mjs";
 import { connectAgentSocket } from "../services/agentSocket.mjs";
 import { createBusyMarker } from "../services/busyTyping.mjs";
 import { createCursorFile } from "../services/cursorFile.mjs";
@@ -75,18 +76,23 @@ export const startOnepmMonitor = ({
       }),
       self,
       admits: (event) => admitsSender({ cfg, account, event }),
-      handle: (event, details) =>
-        handleOnepmInbound({
+      handle: async (event, details) => {
+        // The task left the agent: its mark goes, and the notice's own turn
+        // shows none.
+        const released = isReassigned(event);
+        if (released) await busy.release(event.taskId);
+        return handleOnepmInbound({
           cfg,
           account,
           self,
           event,
           details,
           postReply: reply,
-          typing: busy.typingFor(event.taskId),
+          typing: released ? null : busy.typingFor(event.taskId),
           log,
           statusSink,
-        }),
+        });
+      },
       log,
     });
     try {

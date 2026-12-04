@@ -4,6 +4,7 @@ import {
   addressesAgent,
   formatEvent,
   ingressPolicy,
+  isReassigned,
   isRequest,
   isTriggerEvent,
   mentionsAgent,
@@ -218,5 +219,115 @@ describe("trigger events", () => {
         "https://git.example.com/acme/repo/pulls/5",
       ].join("\n"),
     );
+  });
+});
+
+describe("reassigned events", () => {
+  const reassigned = {
+    id: "e6",
+    kind: "reassigned",
+    actorId: "user-9",
+    actorSource: "trigger",
+    taskId: "t1",
+    assignee: { id: "user-2", name: "Bat" },
+  };
+  const account = { allowFrom: ["user-1"], requireMention: true };
+  const details = { taskKey: "ONEPM-42", taskTitle: "Fix login" };
+  const NO_LONGER_YOURS =
+    "This task is no longer yours: stop working on it, and don't push, open pull requests or reply there unless someone asks you again. Leave its work as it is.";
+  const secondLine = (event, extra = {}) =>
+    formatEvent(event, { ...details, ...extra }).body.split("\n")[1];
+
+  it("are triggers that pass the allowlist and the mention gate", () => {
+    assert.equal(isTriggerEvent(reassigned), true);
+    assert.equal(isReassigned(reassigned), true);
+    assert.equal(isRequest(reassigned, self.id), true);
+    assert.equal(isRequest({ ...reassigned, actorId: null }, self.id), true);
+    assert.equal(addressesAgent(reassigned, null, self), true);
+    assert.deepEqual(ingressPolicy(account, reassigned), {
+      senderId: "onepm",
+      allowFrom: ["*"],
+      requireMention: false,
+    });
+    assert.equal(
+      isReassigned({ ...reassigned, actorSource: "browser" }),
+      false,
+    );
+    assert.equal(isReassigned({ ...reassigned, kind: "status" }), false);
+  });
+
+  it("say who took the task and that it is no longer the agent's", () => {
+    const message = formatEvent(reassigned, { ...details, actorName: "Sura" });
+    assert.equal(
+      message.body,
+      `[ONEPM-42] Fix login\n"Sura" assigned it to "Bat".\n${NO_LONGER_YOURS}`,
+    );
+    assert.equal(message.senderId, "onepm");
+    assert.equal(message.senderName, "OnePM");
+    assert.equal(
+      secondLine({ ...reassigned, assignee: null }, { actorName: "Sura" }),
+      '"Sura" removed you as its assignee.',
+    );
+  });
+
+  it("without an actor say where the task went", () => {
+    const anonymous = { ...reassigned, actorId: null };
+    assert.equal(secondLine(anonymous), 'It was assigned to "Bat".');
+    assert.equal(
+      secondLine({ ...anonymous, assignee: null }),
+      "It was left unassigned.",
+    );
+    assert.equal(
+      secondLine({ ...anonymous, assignee: { id: "user-2" } }),
+      'It was assigned to "user-2".',
+    );
+    assert.equal(formatEvent(anonymous, details).senderName, "OnePM");
+  });
+
+  it("keep names and the title to one line", () => {
+    const message = formatEvent(
+      { ...reassigned, assignee: { id: "u", name: "B\u2028a\u202et" } },
+      {
+        taskKey: "ONEPM-42",
+        taskTitle: `Fix\nlogin\u0085now\u202e ${"y".repeat(100)}`,
+        actorName: 'Su\nr\u00a0a "x"',
+      },
+    );
+    const [title, moved, notice, ...rest] = message.body.split("\n");
+    assert.equal(title, `[ONEPM-42] Fix login now ${"y".repeat(100)}`);
+    assert.equal(moved, '"Su r a \'x\'" assigned it to "B at".');
+    assert.equal(notice, NO_LONGER_YOURS);
+    assert.deepEqual(rest, []);
+    assert.equal(message.chatLabel, title);
+    assert.equal(
+      secondLine(reassigned, { actorName: "y".repeat(200) }),
+      `"${"y".repeat(80)}…" assigned it to "Bat".`,
+    );
+  });
+});
+
+describe("one-lining", () => {
+  it("keeps status names and a sender on one line", () => {
+    const status = formatEvent(
+      {
+        id: "e7",
+        kind: "status",
+        actorId: "user-1",
+        actorSource: "trigger",
+        taskId: "t1",
+        status: { from: "In\u0085Progress", to: "Te\u2028st\u202e" },
+      },
+      { taskKey: "ONEPM-42", taskTitle: "Fix login", actorName: "Su\nra" },
+    );
+    assert.equal(
+      status.body,
+      "[ONEPM-42] Fix login\nSu ra moved it from In Progress to Te st.",
+    );
+    const comment = formatEvent(
+      { id: "e8", kind: "comment", actorId: "user-1", taskId: "t1" },
+      { taskTitle: "Fix login", actorName: "Su\nra\u202e", text: "hi" },
+    );
+    assert.equal(comment.senderName, "Su ra");
+    assert.equal(comment.body.split("\n")[1], "Su ra commented:");
   });
 });

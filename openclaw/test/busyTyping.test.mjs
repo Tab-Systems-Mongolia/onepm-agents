@@ -69,6 +69,41 @@ describe("createBusyMarker", () => {
     });
     await assert.rejects(failing.typingFor("t1").start(), /offline/);
   });
+
+  it("clears a task taken from the agent and keeps earlier turns from marking it again", async () => {
+    const client = recordingClient();
+    const marker = createBusyMarker({ client, log: () => {} });
+    const running = marker.typingFor("t1");
+    const other = marker.typingFor("t2");
+
+    await running.start();
+    await marker.release("t1");
+    // The turn still running there refreshes: ignored.
+    await running.start();
+    await other.start();
+    // OnePM brings the agent back: a new turn marks it again.
+    await marker.typingFor("t1").start();
+
+    assert.deepEqual(client.calls, [
+      ["t1", true],
+      ["t1", false],
+      ["t2", true],
+      ["t1", true],
+    ]);
+  });
+
+  it("logs a failure to clear the mark instead of throwing", async () => {
+    const logged = [];
+    const marker = createBusyMarker({
+      client: recordingClient(new Error("offline")),
+      log: (line) => logged.push(line),
+    });
+
+    await marker.release("t1");
+
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], /offline/);
+  });
 });
 
 describe("the busy request", () => {

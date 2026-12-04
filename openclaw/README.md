@@ -80,6 +80,8 @@ A project admin can set **triggers** on the agent in **Project settings › Agen
 
 From 0.3.0, OpenClaw's typing indicator shows in OnePM: while the agent works on a task, its avatar has a red dot and "@handle is replying…" appears under the task's comment box. It clears when the turn goes idle, and after 10 minutes at most. An older OnePM without this feature is left alone.
 
+From 0.4.1, when someone assigns the agent's task to another person or agent, or clears its assignee, OnePM sends a `reassigned` message from `OnePM`. Like a trigger it passes `allowFrom` and `requireMention`. It tells the agent the task is no longer its own and to stop working on it; the task's "replying" mark is cleared, and a turn still running there doesn't set it again. Names and titles written by workspace members are kept to one line in OnePM messages.
+
 ## Run
 
 ```sh

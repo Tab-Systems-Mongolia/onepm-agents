@@ -1,8 +1,8 @@
 import unittest
 
 from onepm.events import (
-    allows_everyone, borrows_owner, find_comment, is_request, is_trigger, needs_comment, needs_task, readable_text,
-    reported_allow_from, to_inbound,
+    allows_everyone, borrows_owner, find_comment, is_reassigned, is_request, is_trigger, needs_comment, needs_task,
+    readable_text, reported_allow_from, to_inbound,
 )
 
 AGENT = "agent-1"
@@ -121,6 +121,59 @@ class TriggerTest(unittest.TestCase):
 
     def test_other_events_are_not_trusted(self):
         self.assertFalse(to_inbound(_event(), TASK, COMMENT, "onepm").trusted)
+
+    def test_a_status_trigger_keeps_names_to_one_line(self):
+        event = {**TRIGGER, "kind": "status", "actorId": "user-1", "actorName": "Sa\nraa",
+                 "status": {"from": "In\u0085Progress", "to": "Te st‮"}}
+        self.assertEqual(to_inbound(event, None, None, None).text, "Sa raa moved this task from In Progress to Te st.")
+
+
+NO_LONGER_YOURS = ("This task is no longer yours: stop working on it, and don't push, open pull requests or "
+                   "reply there unless someone asks you again. Leave its work as it is.")
+
+
+class ReassignedTest(unittest.TestCase):
+    def _text(self, **fields):
+        return to_inbound({**TRIGGER, "kind": "reassigned", "actorId": "user-1", **fields}, None, None, None).text
+
+    def test_reassigned_is_a_trigger_request(self):
+        event = {**TRIGGER, "kind": "reassigned", "actorId": "user-1"}
+        self.assertTrue(is_request(event, AGENT))
+        self.assertTrue(is_trigger(event))
+        self.assertTrue(is_reassigned(event))
+        self.assertFalse(is_reassigned({**event, "actorSource": "browser"}))
+        self.assertFalse(is_reassigned({**TRIGGER, "kind": "status"}))
+        inbound = to_inbound(event, None, None, None)
+        self.assertEqual((inbound.user_id, inbound.user_name), ("onepm", "OnePM"))
+        self.assertTrue(inbound.trusted)
+
+    def test_assigned_to_someone_else(self):
+        self.assertEqual(self._text(actorName="Saraa", assignee={"id": "user-2", "name": "Bat"}),
+                         f'"Saraa" assigned it to "Bat".\n{NO_LONGER_YOURS}')
+
+    def test_left_unassigned(self):
+        self.assertEqual(self._text(actorName="Saraa", assignee=None),
+                         f'"Saraa" removed you as its assignee.\n{NO_LONGER_YOURS}')
+
+    def test_without_an_actor(self):
+        self.assertEqual(self._text(actorId=None, assignee={"id": "user-2", "name": "Bat"}),
+                         f'It was assigned to "Bat".\n{NO_LONGER_YOURS}')
+        self.assertEqual(self._text(actorId=None), f"It was left unassigned.\n{NO_LONGER_YOURS}")
+
+    def test_an_assignee_without_a_name_is_named_by_id(self):
+        self.assertTrue(self._text(actorId=None, assignee={"id": "user-2"}).startswith('It was assigned to "user-2".'))
+
+    def test_names_and_title_are_one_line_and_quotes_are_swapped(self):
+        text = self._text(actorName='Sa\nra\u0085a "x"', assignee={"id": "u", "name": "B a‮t"},
+                          taskTitle="Fix\nlogin now‮" + "y" * 100)
+        self.assertEqual(text.split("\n")[0], "\"Sa ra a 'x'\" assigned it to \"B at\".")
+        inbound = to_inbound({**TRIGGER, "kind": "reassigned", "taskTitle": "Fix\nlogin\u0085now‮"},
+                             None, None, None)
+        self.assertEqual(inbound.chat_name, "ONEPM-42 Fix login now")
+
+    def test_a_long_name_is_cut(self):
+        first = self._text(actorName="y" * 200).split("\n")[0]
+        self.assertEqual(first, f'"{"y" * 80}…" removed you as its assignee.')
 
 
 class ReadableTextTest(unittest.TestCase):

@@ -53,15 +53,22 @@ export const EVENT_KINDS = {
   comment: "comment",
   status: "status",
   pullRequest: "pull_request",
+  // The task was assigned to someone else, or left unassigned.
+  reassigned: "reassigned",
 };
-// Kinds OnePM sends when a trigger an admin set fires on a task assigned to
-// the agent. They come from OnePM, not a person: OpenClaw sees them as from
-// OnePM itself, past the allowlist and the mention gate.
-export const TRIGGER_KINDS = [EVENT_KINDS.status, EVENT_KINDS.pullRequest];
+// Kinds OnePM sends itself: a trigger an admin set fired on a task assigned
+// to the agent, or the task was taken from it. They come from OnePM, not a
+// person: OpenClaw sees them as from OnePM itself, past the allowlist and the
+// mention gate.
+export const TRIGGER_KINDS = [
+  EVENT_KINDS.status,
+  EVENT_KINDS.pullRequest,
+  EVENT_KINDS.reassigned,
+];
 export const TRIGGER_SOURCE = "trigger";
 // Given to the agent with every OnePM message, as the group's prompt.
 export const REPLY_INSTRUCTIONS =
-  'To mention someone in a reply, write <kaneo-mention id="<user id>" label="<name>">@<name></kaneo-mention>; the sender\'s id is the message\'s user_id, others come from list_workspace_members.';
+  'To mention someone in a reply, write <kaneo-mention id="<user id>" label="<name>">@<name></kaneo-mention>; the sender\'s id is the message\'s user_id, others come from list_workspace_members. A message from OnePM saying the task was assigned to someone else or left unassigned means it is no longer yours: stop working on it and do no more there unless someone asks you again.';
 // An event an agent caused with its own key. OnePM names the agent as the
 // actor and sets actorKind; older servers named its owner instead.
 export const AGENT_ACTOR_SOURCE = "agent";
@@ -74,3 +81,8 @@ export const PULL_REQUEST_ACTION_TEXT = {
   merged: "was merged",
   closed: "was closed without merging",
 };
+// Said with every reassigned notice: the task left the agent.
+export const NO_LONGER_YOURS =
+  "This task is no longer yours: stop working on it, and don't push, open pull requests or reply there unless someone asks you again. Leave its work as it is.";
+// Names written by workspace members are cut to this many characters.
+export const NAME_MAX_LENGTH = 80;

@@ -1,7 +1,8 @@
 import unittest
 
 from onepm.constants import PROJECT_DATA_BEGIN, PROJECT_DATA_END
-from onepm.project_context import RepositoryEntry, format_project_context, one_line
+from onepm.one_line import one_line
+from onepm.project_context import RepositoryEntry, format_project_context
 
 SELF = {"id": "agent-1", "projectId": "p-1", "projectSlug": "OPM", "handle": "bot"}
 

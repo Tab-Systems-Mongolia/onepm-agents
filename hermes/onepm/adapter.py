@@ -32,8 +32,8 @@ from .constants import (
 )
 from .cursor import CursorStore, skip_history
 from .events import (
-    Inbound, allows_everyone, borrows_owner, chat_name, find_comment, is_agent_actor, is_request, is_trigger, needs_comment,
-    needs_task, reported_allow_from, task_key, to_inbound,
+    Inbound, allows_everyone, borrows_owner, chat_name, find_comment, is_agent_actor, is_reassigned, is_request, is_trigger,
+    needs_comment, needs_task, reported_allow_from, task_key, to_inbound,
 )
 from .masking import mask_secrets
 from .project_sync import ProjectSync
@@ -52,7 +52,9 @@ PLATFORM_HINT = (
     "secrets. Markdown is supported. To mention someone in a reply, write "
     "<kaneo-mention id=\"<user id>\" label=\"<name>\">@<name></kaneo-mention>; the sender's id is the "
     "message's user_id, others come from list_workspace_members. If the OnePM MCP server is "
-    "configured, use its tools to read or update the task."
+    "configured, use its tools to read or update the task. A message from OnePM saying the task "
+    "was assigned to someone else or left unassigned means it is no longer yours: stop working on "
+    "it and do no more there unless someone asks you again."
 )
 
 
@@ -103,6 +105,9 @@ class OnepmAdapter(BasePlatformAdapter):
         # mustn't bring "replying" back right after the answer lands.
         self._replied_at: Dict[str, float] = {}
         self._busy_supported = True
+        # Tasks taken from the agent: typing no longer marks them busy, until
+        # OnePM brings the agent another message there.
+        self._released: set[str] = set()
         self._now = time.monotonic
         # The project summary and repository clones; set up once connected.
         self._project_sync: Optional[ProjectSync] = None
@@ -230,7 +235,18 @@ class OnepmAdapter(BasePlatformAdapter):
         if inbound is None or self._dedup.is_duplicate(inbound.message_id):
             return
         self._chat_names[inbound.chat_id] = inbound.chat_name
+        if is_reassigned(event):
+            await self._release(inbound.chat_id)
+        else:
+            self._released.discard(inbound.chat_id)
         await self._dispatch(inbound)
+
+    async def _release(self, chat_id: str) -> None:
+        """The task left the agent: its busy mark goes, and the notice's own turn doesn't bring it back."""
+        self._released.add(chat_id)
+        self._busy_marked.pop(chat_id, None)
+        self._replied_at.pop(chat_id, None)
+        await self._set_busy(chat_id, False)
 
     def _refuses_sender(self, event: dict) -> bool:
         """Whether Hermes's allowlist would refuse the sender, asked before the task or comment is
@@ -319,7 +335,7 @@ class OnepmAdapter(BasePlatformAdapter):
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         """Shows the agent replying on the task, refreshed every BUSY_REFRESH_SECONDS."""
-        if chat_id == NO_HOME_CHANNEL:
+        if chat_id == NO_HOME_CHANNEL or chat_id in self._released:
             return
         now = self._now()
         replied = self._replied_at.get(chat_id)

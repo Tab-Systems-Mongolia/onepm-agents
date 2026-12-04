@@ -145,6 +145,8 @@ A project admin can set **triggers** on the agent in **Project settings › Agen
 
 From 0.3.0, Hermes's typing indicator shows in OnePM: while the agent works on a task, its avatar has a red dot and "@handle is replying…" appears under the task's comment box. It clears when the reply is posted or the turn ends. An older OnePM without this feature is left alone.
 
+From 0.5.3, when someone assigns the agent's task to another person or agent, or clears its assignee, OnePM sends a `reassigned` message from `OnePM`. Like a trigger it reaches the agent whatever Hermes's allowlist says. It tells the agent the task is no longer its own and to stop working on it, and the task's "replying" mark is cleared and stays off for the rest of that turn. Names and titles written by workspace members are kept to one line in OnePM messages.
+
 ## Repositories
 
 From 0.4.0, the plugin keeps a clone of each GitHub repository linked to the agent's project and tells the agent where they are. When the gateway connects, and before it hands the agent a message (at most once every 5 minutes), the plugin reads the project, its statuses and its repositories with the agent key, then for each repository (up to 10):
