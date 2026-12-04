@@ -74,10 +74,17 @@ export const EVENT_KINDS = {
   comment: "comment",
   status: "status",
   pullRequest: "pull_request",
+  // The task was assigned to someone else, or left unassigned.
+  reassigned: "reassigned",
 };
-// Kinds OnePM sends when a trigger an admin set fires on a task assigned to
-// the agent. They come from OnePM, not a person, so no allowlist applies.
-export const TRIGGER_KINDS = [EVENT_KINDS.status, EVENT_KINDS.pullRequest];
+// Kinds OnePM sends itself: a trigger an admin set fired on a task assigned
+// to the agent, or the task was taken from it. They come from OnePM, not a
+// person, so no allowlist applies.
+export const TRIGGER_KINDS = [
+  EVENT_KINDS.status,
+  EVENT_KINDS.pullRequest,
+  EVENT_KINDS.reassigned,
+];
 export const TRIGGER_SOURCE = "trigger";
 // An event an agent caused with its own key. OnePM names the agent as the
 // actor and sets actorKind; older servers named its owner instead.

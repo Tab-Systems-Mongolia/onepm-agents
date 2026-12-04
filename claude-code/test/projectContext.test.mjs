@@ -15,6 +15,17 @@ const columns = [
   { slug: "in-progress", name: "In Progress", isFinal: false },
   { slug: "done", name: "Done", isFinal: true },
 ];
+const automations = [
+  {
+    provider: "github",
+    repository: "Tab-Systems-Mongolia/onepm",
+    branchPattern: "{slug}-{number}",
+    moves: [
+      { event: "branch_push", status: "in-progress" },
+      { event: "pr_merged", status: "done" },
+    ],
+  },
+];
 const repositories = [
   { repositoryOwner: "Tab-Systems-Mongolia", repositoryName: "onepm" },
   { repositoryOwner: "Tab-Systems-Mongolia", repositoryName: "onepm-agents" },
@@ -72,6 +83,29 @@ describe("formatProjectContext", () => {
     assert.doesNotMatch(text, /GitHub/);
   });
 
+  it("names where git events move a task, and says don't repeat them", () => {
+    const text = formatProjectContext({ self, automations });
+
+    assert.match(text, /Status automations/);
+    assert.match(text, /don't make the same move by hand/);
+    assert.match(
+      text,
+      /github Tab-Systems-Mongolia\/onepm \(a branch names its task as \{slug\}-\{number\}\): a branch push → in-progress, a merged pull request → done/,
+    );
+  });
+
+  it("says there are none when no git connection moves tasks", () => {
+    const text = formatProjectContext({ self, automations: [] });
+
+    assert.match(text, /Status automations: none/);
+  });
+
+  it("leaves automations out when an older OnePM can't say", () => {
+    const text = formatProjectContext({ self });
+
+    assert.doesNotMatch(text, /Status automations/);
+  });
+
   it("says when the project has no repositories", () => {
     const text = formatProjectContext({ self, project, repositories: [] });
 
@@ -98,6 +132,7 @@ const fakeClient = (overrides = {}) => {
       "repositories",
       overrides.repositories ?? repositories,
     ),
+    automations: respond("automations", overrides.automations ?? automations),
   };
 };
 
@@ -116,6 +151,7 @@ describe("loadProjectContext", () => {
     assert.deepEqual(context.finalStatuses, ["done"]);
     assert.match(context.summary, /Tab-Systems-Mongolia\/onepm-agents/);
     assert.match(context.summary, /in-progress/);
+    assert.match(context.automations, /a merged pull request → done/);
     for (const name of ["project", "columns", "repositories"]) {
       const call = client.calls.find(([called]) => called === name);
       assert.equal(call?.[1], "p1", name);
@@ -134,6 +170,20 @@ describe("loadProjectContext", () => {
 
     assert.match(context.summary, /OnePM/);
     assert.doesNotMatch(context.summary, /GitHub/);
+  });
+
+  it("has no automations when OnePM can't list them", async () => {
+    const client = fakeClient({
+      automations: () => Promise.reject(new Error("HTTP 404")),
+    });
+    const context = await loadProjectContext({
+      client,
+      timeoutMs: 1000,
+      log: silent,
+    });
+
+    assert.equal(context.automations, null);
+    assert.doesNotMatch(context.summary, /Status automations/);
   });
 
   it("has no final statuses when the columns can't be read", async () => {

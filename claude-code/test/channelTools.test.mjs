@@ -92,3 +92,108 @@ describe("reply", () => {
     assert.deepEqual(stopped, []);
   });
 });
+
+describe("taking the task when work starts", () => {
+  const setup = (
+    note = "The task had no assignee, so it is now assigned to you.",
+  ) => {
+    const claimed = [];
+    const tools = createChannelTools({
+      client: { postComment: async () => ({}) },
+      apiKey: "opm_agent_secret",
+      getSelf: () => null,
+      busy: { stop: () => {}, work: () => {} },
+      claim: async (taskId) => {
+        claimed.push(taskId);
+        return note;
+      },
+    });
+    return { tools, claimed };
+  };
+
+  it("takes the task on a working reply and says so", async () => {
+    const { tools, claimed } = setup();
+
+    const result = await tools.call("reply", {
+      chat_id: "t1",
+      text: "got it, starting",
+      working: true,
+    });
+
+    assert.deepEqual(claimed, ["t1"]);
+    assert.match(result.content[0].text, /^posted\. .*assigned to you/);
+  });
+
+  it("takes the task on set_working true", async () => {
+    const { tools, claimed } = setup();
+
+    const result = await tools.call("set_working", {
+      chat_id: "t1",
+      working: true,
+    });
+
+    assert.deepEqual(claimed, ["t1"]);
+    assert.match(result.content[0].text, /marked busy\. .*assigned to you/);
+  });
+
+  it("doesn't take the task on a final reply or when the mark is cleared", async () => {
+    const { tools, claimed } = setup();
+
+    await tools.call("reply", { chat_id: "t1", text: "done" });
+    await tools.call("set_working", { chat_id: "t1", working: false });
+
+    assert.deepEqual(claimed, []);
+  });
+
+  it("passes on whose task it is when someone else has it", async () => {
+    const { tools } = setup(
+      "The task stays with its assignee. Ask on the task before taking it over. Assignee's user id: u-9",
+    );
+
+    const result = await tools.call("set_working", {
+      chat_id: "t1",
+      working: true,
+    });
+
+    assert.match(result.content[0].text, /Ask on the task.*u-9/);
+  });
+});
+
+describe("get_task", () => {
+  const task = {
+    title: "Fix login",
+    status: "in-progress",
+    number: 12,
+    userId: null,
+    description: "",
+  };
+  const setup = (automations) =>
+    createChannelTools({
+      client: { task: async () => task, comments: async () => [] },
+      apiKey: "opm_agent_secret",
+      getSelf: () => ({ projectSlug: "ONEPM" }),
+      getAutomations: () => automations,
+    });
+
+  it("ends with the project's status automations", async () => {
+    const tools = setup(
+      "Status automations (OnePM moves the task itself; don't make the same move by hand):\n- github org/repo: a merged pull request → done",
+    );
+
+    const result = await tools.call("get_task", { chat_id: "t1" });
+
+    assert.match(result.content[0].text, /Assignee: none/);
+    assert.match(
+      result.content[0].text,
+      /\n\nStatus automations[^\n]*\n- github org\/repo: a merged pull request → done$/,
+    );
+  });
+
+  it("leaves them out when they couldn't be read", async () => {
+    const tools = setup(null);
+
+    const result = await tools.call("get_task", { chat_id: "t1" });
+
+    assert.doesNotMatch(result.content[0].text, /Status automations/);
+  });
+});

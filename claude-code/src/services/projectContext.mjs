@@ -1,11 +1,13 @@
 import { errorMessage } from "../lib/errorMessage.mjs";
+import { formatAutomations } from "../lib/automations.mjs";
 import { formatProjectContext } from "../lib/projectContext.mjs";
 
 const settled = (outcome) =>
   outcome.status === "fulfilled" ? outcome.value : undefined;
 
 // Reads the agent's project with its own key: who it is, then the project,
-// its columns and its GitHub repositories. Gives up after timeoutMs so the
+// its columns, its GitHub repositories and where git events move its
+// tasks. Gives up after timeoutMs so the
 // session isn't held up; the server then starts with plain instructions.
 export const loadProjectContext = async ({ client, timeoutMs, log }) => {
   const controller = new AbortController();
@@ -20,11 +22,13 @@ export const loadProjectContext = async ({ client, timeoutMs, log }) => {
 
   const load = async () => {
     const self = await client.self(init);
-    const [project, columns, repositories] = await Promise.allSettled([
-      client.project(self.projectId, init),
-      client.columns(self.projectId, init),
-      client.repositories(self.projectId, init),
-    ]);
+    const [project, columns, repositories, automations] =
+      await Promise.allSettled([
+        client.project(self.projectId, init),
+        client.columns(self.projectId, init),
+        client.repositories(self.projectId, init),
+        client.automations(init),
+      ]);
     const statuses = settled(columns);
     return {
       self,
@@ -37,7 +41,10 @@ export const loadProjectContext = async ({ client, timeoutMs, log }) => {
         project: settled(project),
         columns: settled(columns),
         repositories: settled(repositories),
+        automations: settled(automations),
       }),
+      // The same automations for get_task, or null when they couldn't be read.
+      automations: formatAutomations(settled(automations)),
     };
   };
 

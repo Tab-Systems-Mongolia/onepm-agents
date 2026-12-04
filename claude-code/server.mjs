@@ -30,8 +30,8 @@ import {
   SERVER_VERSION,
 } from "./src/constants/channel.mjs";
 import {
-  BUSY_DELIVERY_MAX_MS,
   BUSY_WORKING_MAX_MS,
+  EVENT_KINDS,
   MAX_PARALLEL_TASKS,
   POLL_MS,
   PROJECT_CONTEXT_TIMEOUT_MS,
@@ -39,9 +39,9 @@ import {
   REMOTE_RETRY_MS,
   SELF_RETRY_MS,
   TASK_SLOT_HOLD_MS,
-  TRIGGER_KINDS,
 } from "./src/constants/onepm.mjs";
 import { resolveConfig } from "./src/lib/config.mjs";
+import { deliveryBusyMs } from "./src/lib/deliveryBusy.mjs";
 import { errorMessage } from "./src/lib/errorMessage.mjs";
 import { idleNotice, listProfiles } from "./src/lib/idleNotice.mjs";
 import { maskSecrets } from "./src/lib/maskSecrets.mjs";
@@ -63,6 +63,7 @@ import { connectRemoteMcp } from "./src/services/remoteMcpClient.mjs";
 import { createRemoteTools } from "./src/services/remoteTools.mjs";
 import { createStateFiles } from "./src/services/stateFiles.mjs";
 import { createStatusBusy } from "./src/services/statusBusy.mjs";
+import { createTaskClaim } from "./src/services/taskClaim.mjs";
 import { createToolRouter } from "./src/services/toolRouter.mjs";
 
 // Never let the key reach stderr, which Claude Code may show or log.
@@ -176,6 +177,13 @@ mcp = new Server(
   },
 );
 
+// Starting work on a task nobody has (a working reply, set_working) assigns
+// it to the agent, so it needn't remember to (ONEPM-274). A status move
+// doesn't: triage moves tasks the agent won't work on.
+const claim = client
+  ? createTaskClaim({ client, getSelfId: () => self?.id ?? null, log })
+  : null;
+
 // Moving a task to a status marks it busy, or clears the mark when the status
 // is final, so the agent needn't remember set_working.
 const statusBusy = busy
@@ -194,6 +202,8 @@ const tools = createToolRouter({
         apiKey: config.apiKey,
         getSelf: () => self,
         busy: replied,
+        claim: claim ?? undefined,
+        getAutomations: () => context?.automations ?? null,
       }),
   remote,
   onRemoteResult: (name, args, result) =>
@@ -239,9 +249,16 @@ const start = async () => {
         method: CHANNEL_METHOD,
         params: { content, meta },
       });
-      // A trigger notice asks for nothing, so it shows no busy mark either.
-      if (!TRIGGER_KINDS.includes(meta.kind))
-        busy.start(meta.chat_id, BUSY_DELIVERY_MAX_MS);
+      if (meta.kind === EVENT_KINDS.reassigned) {
+        // The task left the agent: its mark and slot go with it.
+        busy.stop(meta.chat_id);
+        slots.finish(meta.chat_id);
+        return;
+      }
+      // An assignment or mention keeps its mark until the final reply; a
+      // trigger notice asks for nothing, so it shows none.
+      const busyMs = deliveryBusyMs(meta.kind);
+      if (busyMs !== null) busy.start(meta.chat_id, busyMs);
       slots.start(meta.chat_id, meta.kind);
     },
     admits: (event) => slots.admits(event.taskId, event.kind),

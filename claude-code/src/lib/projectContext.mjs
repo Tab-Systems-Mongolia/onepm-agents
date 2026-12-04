@@ -1,19 +1,10 @@
 import {
   CONTEXT_MAX_REPOSITORIES,
   CONTEXT_MAX_STATUSES,
-  CONTEXT_NAME_MAX_LENGTH,
   PROJECT_CONTEXT_HEADING,
 } from "../constants/channel.mjs";
-
-// Workspace-written text goes into the server instructions as one short line.
-const oneLine = (value) => {
-  const text = String(value ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return text.length > CONTEXT_NAME_MAX_LENGTH
-    ? `${text.slice(0, CONTEXT_NAME_MAX_LENGTH)}…`
-    : text;
-};
+import { formatAutomations } from "./automations.mjs";
+import { oneLine } from "./oneLine.mjs";
 
 const capped = (items, max, format) => {
   const shown = items.slice(0, max).map(format);
@@ -57,10 +48,14 @@ export const formatProjectContext = ({
   project,
   columns,
   repositories,
-}) =>
-  [
+  automations,
+}) => {
+  const automationText = formatAutomations(automations);
+  return [
     PROJECT_CONTEXT_HEADING,
     projectLine(self, project),
     ...(Array.isArray(columns) && columns.length ? [statusLine(columns)] : []),
     ...(Array.isArray(repositories) ? [repositoryLine(repositories)] : []),
+    ...(automationText ? [automationText] : []),
   ].join("\n");
+};

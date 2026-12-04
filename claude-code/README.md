@@ -250,6 +250,26 @@ project's active sprint, with story points, unless told otherwise
 for itself to work on is assigned to the agent, so per-member reports count
 it for the right person.
 
+From 0.8.8 (with a OnePM that has `/api/project-agent/automations` and
+`/api/project-agent/claim`):
+
+- The summary and every `get_task` list the project's status automations:
+  where a branch push, an opened or merged pull request, or a closed or
+  reopened issue moves a linked task. The instructions tell Claude not to
+  make those moves by hand.
+- An assignment or a mention keeps its task busy until the final reply
+  (at most 2 hours), so the mark no longer depends on Claude replying with
+  `working: true`. A comment still marks the task only briefly.
+- A working reply or `set_working` assigns a task nobody has to the agent,
+  without the `task:assign` scope. A task someone else has stays theirs, and
+  the tool result tells Claude to ask on the task first.
+
+From 0.8.9, when someone assigns the agent's task to another person or
+agent, or clears its assignee, OnePM sends `kind="reassigned"`. Like a
+trigger it reaches the agent whatever its allowlist says. The message tells
+Claude the task is no longer its own and to stop the subagent working on
+it, and the task's busy mark and slot are cleared.
+
 **Don't use your personal OnePM MCP server in an agent's session.** If you
 added OnePM's MCP server to Claude Code with your own login or API key, it
 acts as you, across every project you can reach, and ignores the agent's

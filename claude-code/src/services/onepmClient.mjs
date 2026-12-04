@@ -31,6 +31,8 @@ export const createOnepmClient = (baseUrl, apiKey, fetchImpl = fetch) => {
     columns: (projectId, init) => request(`/column/${id(projectId)}`, init),
     repositories: (projectId, init) =>
       request(`/github-repository/project/${id(projectId)}`, init),
+    // Where git events (a push, a merged pull request) move its tasks.
+    automations: (init) => request("/project-agent/automations", init),
     events: (after) =>
       request(
         `/project-agent/events${after === null ? "" : `?after=${after}`}`,
@@ -47,6 +49,12 @@ export const createOnepmClient = (baseUrl, apiKey, fetchImpl = fetch) => {
       request("/project-agent/access", {
         method: "PUT",
         body: JSON.stringify({ allowFrom }),
+      }),
+    // Makes the agent the assignee of a task nobody has.
+    claim: (taskId) =>
+      request("/project-agent/claim", {
+        method: "POST",
+        body: JSON.stringify({ taskId }),
       }),
     // Shows people the agent is writing a reply on the task.
     setBusy: (taskId, busy) =>

@@ -2,8 +2,10 @@ import {
   ASSISTANT_VIA,
   EVENT_KINDS,
   PULL_REQUEST_ACTION_TEXT,
+  TRIGGER_KINDS,
   TRIGGER_SENDER,
 } from "../constants/onepm.mjs";
+import { flatLine, oneLine } from "./oneLine.mjs";
 
 const MENTION_TAG = /<kaneo-mention\b([^>]*)>([\s\S]*?)<\/kaneo-mention>/gi;
 const LABEL_ATTRIBUTE = /\blabel="([^"]*)"/i;
@@ -46,11 +48,16 @@ const ACTION_BY_KIND = {
   [EVENT_KINDS.comment]: "commented",
 };
 
+// A trigger skips the allowlist: names in it are kept to one short line.
 const statusLines = (event, actorName) => {
   const { from, to } = event.status ?? {};
-  const target = to ?? "another status";
-  const route = from ? `from ${from} to ${target}` : `to ${target}`;
-  return [actorName ? `${actorName} moved it ${route}.` : `It moved ${route}.`];
+  const target = to ? oneLine(to) : "another status";
+  const route = from ? `from ${oneLine(from)} to ${target}` : `to ${target}`;
+  return [
+    actorName
+      ? `${oneLine(actorName)} moved it ${route}.`
+      : `It moved ${route}.`,
+  ];
 };
 
 // Only what OnePM knows. A trigger skips the allowlist, so the title and
@@ -67,11 +74,32 @@ const pullRequestLines = ({ pullRequest }) => {
   ].filter(Boolean);
 };
 
+// The task is no longer the agent's: say so plainly, so a subagent still on
+// it is stopped instead of pushing more work.
+// Names are written by workspace members and this notice skips the
+// allowlist: each is kept to one short, quoted line.
+const quotedName = (name) => `"${oneLine(name).replaceAll('"', "'")}"`;
+
+const reassignedLines = ({ assignee }, rawActorName) => {
+  const to = assignee ? quotedName(assignee.name ?? assignee.id) : null;
+  const actorName = rawActorName ? quotedName(rawActorName) : null;
+  const moved = actorName
+    ? `${actorName} ${to ? `assigned it to ${to}` : "removed you as its assignee"}.`
+    : `It was ${to ? `assigned to ${to}` : "left unassigned"}.`;
+  return [
+    moved,
+    "This task is no longer yours: stop any subagent working on it, and don't push, open pull requests or reply there unless someone asks you again. Leave its worktree as it is.",
+  ];
+};
+
 const linesOf = (event, details, who) => {
   if (event.kind === EVENT_KINDS.status) {
     return statusLines(event, details.actorName);
   }
   if (event.kind === EVENT_KINDS.pullRequest) return pullRequestLines(event);
+  if (event.kind === EVENT_KINDS.reassigned) {
+    return reassignedLines(event, details.actorName);
+  }
   const text = readableText(details.text);
   return [
     `${who} ${ACTION_BY_KIND[event.kind] ?? event.kind}${text ? ":" : "."}`,
@@ -79,19 +107,20 @@ const linesOf = (event, details, who) => {
   ];
 };
 
+// Names and titles are written by workspace members, and the sender also
+// goes into the channel tag's `user` attribute: neither may add a line.
 const senderOf = (event, details) =>
-  details.actorName ||
+  oneLine(details.actorName) ||
   event.actorId ||
-  (event.kind === EVENT_KINDS.status || event.kind === EVENT_KINDS.pullRequest
-    ? TRIGGER_SENDER
-    : "Someone");
+  (TRIGGER_KINDS.includes(event.kind) ? TRIGGER_SENDER : "Someone");
 
 // details: { taskKey, taskTitle, actorName, text } as far as they're known.
-// Status and pull request events also carry `status` or `pullRequest`.
+// Status, pull request and reassigned events also carry `status`,
+// `pullRequest` or `assignee`.
 export const formatEvent = (event, details) => {
   const who = senderOf(event, details);
   const task =
-    [details.taskKey && `[${details.taskKey}]`, details.taskTitle]
+    [details.taskKey && `[${details.taskKey}]`, flatLine(details.taskTitle)]
       .filter(Boolean)
       .join(" ") || `Task ${event.taskId}`;
   const content = [
@@ -128,10 +157,19 @@ const commentLine = (comment) => {
     .join("\n")}`;
 };
 
+// Who has the task, so the agent knows whether it is its own to work on.
+const assigneeLine = (task) => {
+  const id = task.userId ?? task.assigneeId ?? null;
+  if (!id) return "Assignee: none";
+  const name = task.assigneeName ? `${oneLine(task.assigneeName)} ` : "";
+  return `Assignee: ${name}(user id ${id})`;
+};
+
 export const formatTask = ({ task, taskKey, comments }) =>
   [
     `${taskKey ? `[${taskKey}] ` : ""}${task.title}`,
     `Status: ${task.status ?? "unknown"}${task.priority ? `, priority: ${task.priority}` : ""}`,
+    assigneeLine(task),
     "",
     "Description:",
     readableText(task.description) || "(none)",

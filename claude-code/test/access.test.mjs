@@ -147,6 +147,10 @@ describe("trigger events", () => {
   it("reach the agent whoever caused them", () => {
     assert.equal(isDeliverableKind("status"), true);
     assert.equal(isDeliverableKind("pull_request"), true);
+    assert.equal(isDeliverableKind("reassigned"), true);
+    const reassigned = { ...trigger, kind: "reassigned" };
+    assert.equal(isAllowedSender(reassigned, access, self.id), true);
+    assert.equal(passesMentionRule(reassigned, access, null, self), true);
     assert.equal(isAllowedSender(trigger, access, self.id), true);
     assert.equal(
       isAllowedSender({ ...trigger, actorId: null }, access, self.id),
