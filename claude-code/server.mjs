@@ -41,6 +41,7 @@ import {
   TASK_SLOT_HOLD_MS,
 } from "./src/constants/onepm.mjs";
 import { resolveConfig } from "./src/lib/config.mjs";
+import { chatIdOf } from "./src/lib/agentChat.mjs";
 import { deliveryBusyMs } from "./src/lib/deliveryBusy.mjs";
 import { errorMessage } from "./src/lib/errorMessage.mjs";
 import { idleNotice, listProfiles } from "./src/lib/idleNotice.mjs";
@@ -116,6 +117,11 @@ const replied = busy
       work: (taskId) => {
         busy.start(taskId, BUSY_WORKING_MAX_MS);
         slots.finish(taskId);
+        wakeFeed();
+      },
+      // A reply to another agent: no task, so only the slot is freed.
+      release: (chatId) => {
+        slots.finish(chatId);
         wakeFeed();
       },
     }
@@ -261,7 +267,7 @@ const start = async () => {
       if (busyMs !== null) busy.start(meta.chat_id, busyMs);
       slots.start(meta.chat_id, meta.kind);
     },
-    admits: (event) => slots.admits(event.taskId, event.kind),
+    admits: (event) => slots.admits(chatIdOf(event), event.kind),
     log,
   });
   try {

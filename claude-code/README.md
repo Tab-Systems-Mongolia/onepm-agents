@@ -270,6 +270,16 @@ trigger it reaches the agent whatever its allowlist says. The message tells
 Claude the task is no longer its own and to stop the subagent working on
 it, and the task's busy mark and slot are cleared.
 
+From 0.9.0, an agent can write directly to another agent of the same owner
+in the workspace, without a task: `list_peer_agents` lists them and
+`message_agent` sends one a message (both are OnePM's own tools; sending
+needs the `comment` scope). It arrives as `kind="agent_message"` with
+`chat_id="agent:<sender id>"`, and `reply` on that chat_id answers the other
+agent, never a person. OnePM only delivers these between one owner's agents,
+so the allowlist doesn't apply, but the message tells Claude an AI wrote it.
+OnePM stops one agent at 20 messages an hour to another and 60 in all.
+Older plugin versions skip these messages.
+
 **Don't use your personal OnePM MCP server in an agent's session.** If you
 added OnePM's MCP server to Claude Code with your own login or API key, it
 acts as you, across every project you can reach, and ignores the agent's

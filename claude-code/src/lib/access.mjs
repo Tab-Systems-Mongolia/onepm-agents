@@ -1,4 +1,5 @@
 import {
+  AGENT_ACTOR_KIND,
   AGENT_ACTOR_SOURCE,
   ASSISTANT_ACTOR_KIND,
   ASSISTANT_VIA,
@@ -66,10 +67,20 @@ export const borrowsOwner = (event, ownerId) =>
     ? event.actorKind !== PERSON_ACTOR_KIND
     : event.actorSource === AGENT_ACTOR_SOURCE);
 
+// A message from another agent of the same owner. OnePM delivers these only
+// between one owner's agents, so the owner stands behind the sender and the
+// allowlist (which names people) doesn't apply (ONEPM-293).
+export const isPeerMessage = (event, selfId) =>
+  event.kind === EVENT_KINDS.agentMessage &&
+  event.actorKind === AGENT_ACTOR_KIND &&
+  Boolean(event.actorId) &&
+  event.actorId !== selfId;
+
 // Whether the sender may reach the session at all. Checked before anything
 // is fetched for the event. Trigger events have no sender to check.
 export const isAllowedSender = (event, access, selfId, ownerId = null) =>
   isTriggerEvent(event) ||
+  isPeerMessage(event, selfId) ||
   (Boolean(event.actorId) &&
     event.actorId !== selfId &&
     !borrowsOwner(event, ownerId) &&
@@ -90,6 +101,7 @@ export const mentionsAgent = (text, self) => {
 // agent. Otherwise every comment on its tasks.
 export const passesMentionRule = (event, access, text, self) => {
   if (!access.requireMention || isTriggerEvent(event)) return true;
+  if (event.kind === EVENT_KINDS.agentMessage) return true;
   if (event.kind === EVENT_KINDS.comment) return mentionsAgent(text, self);
   return (
     event.kind === EVENT_KINDS.mention || event.kind === EVENT_KINDS.assignment

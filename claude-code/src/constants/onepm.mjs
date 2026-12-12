@@ -76,6 +76,8 @@ export const EVENT_KINDS = {
   pullRequest: "pull_request",
   // The task was assigned to someone else, or left unassigned.
   reassigned: "reassigned",
+  // Another agent of the same owner wrote to this one directly (ONEPM-293).
+  agentMessage: "agent_message",
 };
 // Kinds OnePM sends itself: a trigger an admin set fired on a task assigned
 // to the agent, or the task was taken from it. They come from OnePM, not a
@@ -86,10 +88,16 @@ export const TRIGGER_KINDS = [
   EVENT_KINDS.reassigned,
 ];
 export const TRIGGER_SOURCE = "trigger";
+// The chat_id of a conversation with another agent: this prefix and its id.
+export const AGENT_CHAT_PREFIX = "agent:";
+// What OnePM takes in one agent_message; a longer reply is sent in parts.
+export const AGENT_MESSAGE_MAX_LENGTH = 4000;
 // An event an agent caused with its own key. OnePM names the agent as the
 // actor and sets actorKind; older servers named its owner instead.
 export const AGENT_ACTOR_SOURCE = "agent";
 export const PERSON_ACTOR_KIND = "person";
+// Another project agent, acting with its own key.
+export const AGENT_ACTOR_KIND = "agent";
 // OnePM Assistant, acting for the person who started its run.
 export const ASSISTANT_ACTOR_KIND = "assistant";
 // The channel's `via` for text OnePM Assistant wrote for its sender.

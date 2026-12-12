@@ -56,6 +56,12 @@ export const createOnepmClient = (baseUrl, apiKey, fetchImpl = fetch) => {
         method: "POST",
         body: JSON.stringify({ taskId }),
       }),
+    // Writes to another agent of the same owner (ONEPM-293).
+    messageAgent: (to, text) =>
+      request("/project-agent/messages", {
+        method: "POST",
+        body: JSON.stringify({ to, text }),
+      }),
     // Shows people the agent is writing a reply on the task.
     setBusy: (taskId, busy) =>
       request("/project-agent/busy", {

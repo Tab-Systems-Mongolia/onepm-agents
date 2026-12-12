@@ -19,9 +19,13 @@ export const resolveDetails = async (client, event, self) => {
     actorName: event.actorName ?? null,
     text: event.text ?? null,
   };
-  const needsTask = !details.taskTitle || !details.taskKey;
+  // An agent_message has no task, and carries its text (ONEPM-293).
+  const needsTask =
+    Boolean(event.taskId) && (!details.taskTitle || !details.taskKey);
   const needsComment =
-    Boolean(event.commentId) && (details.text === null || !details.actorName);
+    Boolean(event.taskId) &&
+    Boolean(event.commentId) &&
+    (details.text === null || !details.actorName);
   const [task, comments] = await Promise.all([
     needsTask ? client.task(event.taskId) : null,
     needsComment ? client.comments(event.taskId) : null,

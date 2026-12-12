@@ -12,6 +12,8 @@ import {
 // trigger notice asks for nothing and shows no mark.
 export const deliveryBusyMs = (kind) => {
   if (TRIGGER_KINDS.includes(kind)) return null;
+  // A conversation with another agent has no task to mark (ONEPM-293).
+  if (kind === EVENT_KINDS.agentMessage) return null;
   if (kind === EVENT_KINDS.assignment || kind === EVENT_KINDS.mention)
     return BUSY_WORKING_MAX_MS;
   return BUSY_DELIVERY_MAX_MS;
