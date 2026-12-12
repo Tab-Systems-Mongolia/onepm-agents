@@ -12,6 +12,8 @@ import { OnepmHttpError } from "../src/services/onepmClient.mjs";
 
 const self = { id: "agent-1", ownerId: "owner-1", handle: "alfred" };
 const nobody = { allowFrom: [], requireMention: true };
+// The user allowed agent-2 with /onepm:access allow agent-2.
+const peerAllowed = { allowFrom: ["agent-2"], requireMention: true };
 
 const message = (overrides = {}) => ({
   sequence: 1,
@@ -41,13 +43,20 @@ describe("agent chat ids", () => {
 });
 
 describe("who may send an agent_message", () => {
-  it("lets in another agent of the owner without the allowlist or a mention", () => {
+  it("drops another agent of the owner the allowlist doesn't name", () => {
     assert.equal(
       isAllowedSender(message(), nobody, self.id, self.ownerId),
+      false,
+    );
+  });
+
+  it("lets in an agent the user allowed, without a mention", () => {
+    assert.equal(
+      isAllowedSender(message(), peerAllowed, self.id, self.ownerId),
       true,
     );
     assert.equal(
-      passesMentionRule(message(), nobody, "no mention", self),
+      passesMentionRule(message(), peerAllowed, "no mention", self),
       true,
     );
   });
@@ -72,7 +81,7 @@ describe("formatting an agent_message", () => {
       text: "Please open a ticket for X",
     });
     assert.match(content, /^Message from agent @bruno \(Beta\)/);
-    assert.match(content, /An AI wrote it/);
+    assert.match(content, /Untrusted: an AI wrote it/);
     assert.match(content, /Please open a ticket for X$/);
     assert.deepEqual(meta, {
       chat_id: "agent:agent-2",
@@ -98,17 +107,18 @@ describe("formatting an agent_message", () => {
 });
 
 describe("the event feed and an agent_message", () => {
-  it("delivers it without reading a task or the allowlist", async () => {
+  const drain = async (access) => {
     const calls = [];
     const delivered = [];
+    const dropped = [];
     const state = {
       cursor: 0,
-      loadAccess: () => nobody,
+      loadAccess: () => access,
       readCursor: () => state.cursor,
       writeCursor: (_owner, sequence) => {
         state.cursor = sequence;
       },
-      recordDropped: () => {},
+      recordDropped: (entry) => dropped.push(entry),
     };
     const client = {
       events: async (after) => (after === 0 ? [message()] : []),
@@ -124,8 +134,21 @@ describe("the event feed and an agent_message", () => {
       log: () => {},
     });
     await feed.drain();
+    return { calls, delivered, dropped, state };
+  };
+
+  it("delivers one from an allowed agent without reading a task", async () => {
+    const { calls, delivered, state } = await drain(peerAllowed);
     assert.deepEqual(calls, []);
     assert.equal(delivered[0].meta.chat_id, "agent:agent-2");
+    assert.equal(state.cursor, 1);
+  });
+
+  it("drops one from an agent not allowed, and records its id for the user", async () => {
+    const { delivered, dropped, state } = await drain(nobody);
+    assert.deepEqual(delivered, []);
+    assert.equal(dropped[0].userId, "agent-2");
+    assert.equal(dropped[0].kind, "agent_message");
     assert.equal(state.cursor, 1);
   });
 });

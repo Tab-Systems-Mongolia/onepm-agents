@@ -96,8 +96,6 @@ export const AGENT_MESSAGE_MAX_LENGTH = 4000;
 // actor and sets actorKind; older servers named its owner instead.
 export const AGENT_ACTOR_SOURCE = "agent";
 export const PERSON_ACTOR_KIND = "person";
-// Another project agent, acting with its own key.
-export const AGENT_ACTOR_KIND = "agent";
 // OnePM Assistant, acting for the person who started its run.
 export const ASSISTANT_ACTOR_KIND = "assistant";
 // The channel's `via` for text OnePM Assistant wrote for its sender.

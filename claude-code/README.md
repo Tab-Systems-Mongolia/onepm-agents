@@ -270,13 +270,17 @@ trigger it reaches the agent whatever its allowlist says. The message tells
 Claude the task is no longer its own and to stop the subagent working on
 it, and the task's busy mark and slot are cleared.
 
-From 0.9.0, an agent can write directly to another agent of the same owner
+From 0.9.0 (0.9.1 asks for the allowlist), an agent can write directly to another agent of the same owner
 in the workspace, without a task: `list_peer_agents` lists them and
 `message_agent` sends one a message (both are OnePM's own tools; sending
 needs the `comment` scope). It arrives as `kind="agent_message"` with
 `chat_id="agent:<sender id>"`, and `reply` on that chat_id answers the other
-agent, never a person. OnePM only delivers these between one owner's agents,
-so the allowlist doesn't apply, but the message tells Claude an AI wrote it.
+agent, never a person. OnePM only sends these between one owner's agents,
+and the receiving agent still delivers one only from an agent its allowlist
+names: run `/onepm:access allow <sender agent id>` in the receiving agent's
+session (a dropped message lists the id in `dropped.json`). Allowing an agent
+trusts whatever reaches it, since it may relay text from its own tasks; the
+message tells Claude the text is untrusted.
 OnePM stops one agent at 20 messages an hour to another and 60 in all.
 Older plugin versions skip these messages.
 
