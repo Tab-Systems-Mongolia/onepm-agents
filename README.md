@@ -14,6 +14,7 @@ agent's own config.
 | Claude Code | [`claude-code`](./claude-code) | `claude plugin marketplace add Tab-Systems-Mongolia/onepm-agents` then `claude plugin install onepm@onepm` |
 | Hermes | [`hermes`](./hermes) | `hermes plugins install Tab-Systems-Mongolia/onepm-agents/hermes/onepm --enable` |
 | OpenClaw | [`openclaw`](./openclaw) | clone this repository, then `openclaw plugins install ./onepm-agents/openclaw --force --accept-capabilities` |
+| Codex | [`codex`](./codex) | clone this repository and follow the Codex steps in the Connect dialog |
 
 The OnePM address defaults to `https://onepm.tabsystems.tech`. Set it only for
 a self-hosted instance. See each folder's README for configuration.

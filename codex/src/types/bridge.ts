@@ -1,0 +1,105 @@
+export type Sender = {
+  actorId?: string | null;
+  actorKind?: string;
+  actorSource?: string;
+  kind: string;
+};
+export type EventIdentity = Sender & { sequence: number };
+export type Delivery = {
+  content: string;
+  meta: { chat_id?: string; task_key?: string };
+};
+export type TaskReport = {
+  ticket: string;
+  outcome: string;
+  finishedAt: string;
+};
+export type QueuedEvent = {
+  sequence: number;
+  sender?: Sender;
+  taskKey?: string;
+  chatId: string;
+  content: string;
+  inFlight?: boolean;
+};
+export type Reply = {
+  chatId: string;
+  text: string;
+  attempts?: number;
+  retryAt?: number;
+};
+export type InboxState = {
+  reports?: TaskReport[];
+  threads: Record<string, string>;
+  events: QueuedEvent[];
+  replies: Reply[];
+  lastSequence: number;
+};
+export interface Inbox {
+  reports(): TaskReport[];
+  legacyTasks(): string[];
+  restore(reports: TaskReport[]): void;
+  markInFlight(sequence: number, inFlight: boolean): void;
+  thread(chatId: string): string | null;
+  remember(chatId: string, threadId: string): void;
+  events(): QueuedEvent[];
+  replies(): Reply[];
+  enqueue(event: QueuedEvent): void;
+  finish(chatId: string, delivered: Set<number>, parts: string[]): void;
+  acknowledgeReply(reply: Reply): void;
+  deferReply(reply: Reply): void;
+}
+export interface TurnServer {
+  openThread(prior: string | null): Promise<string>;
+  startTurn(
+    thread: string,
+    text: string,
+    onStarted?: () => void,
+  ): Promise<string>;
+  steer(thread: string, text: string): Promise<boolean>;
+}
+export type Slot = {
+  server?: TurnServer;
+  threadId?: string;
+  delivered: Set<number>;
+  steer?: Promise<void>;
+  finishing?: boolean;
+};
+export type SchedulerDeps = {
+  canDeliver: (event: QueuedEvent) => boolean;
+  inbox: Inbox;
+  getServer: () => Promise<TurnServer>;
+  client: {
+    postComment(id: string, text: string): Promise<unknown>;
+    messageAgent(id: string, text: string): Promise<unknown>;
+  };
+  busy: {
+    typingFor(id: string): {
+      start(): Promise<unknown>;
+      stop(): Promise<unknown>;
+      keepaliveIntervalMs: number;
+      onStartError?: (error: unknown) => void;
+    } | null;
+  };
+  secrets?: (string | undefined)[];
+  log: (message: string) => void;
+};
+
+export interface ReportClient {
+  task(id: string): Promise<{ number: number }>;
+  comments(id: string): Promise<
+    Array<{
+      taskId: string;
+      userId: string;
+      content: string;
+      createdAt: string;
+      onBehalfOfId?: string | null;
+    }>
+  >;
+}
+
+export type ConnectOptions = {
+  root?: string;
+  readKey?: () => Promise<string>;
+  agentId?: string;
+};

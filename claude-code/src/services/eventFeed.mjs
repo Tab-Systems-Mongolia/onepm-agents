@@ -110,7 +110,7 @@ export const createEventFeed = ({
       return;
     }
     const { content, meta } = formatEvent(event, details);
-    await deliver({ content, meta });
+    await deliver({ content, meta }, event);
     log(
       `delivered ${event.kind} ${event.id} on ${meta.task_key ?? event.taskId}`,
     );
