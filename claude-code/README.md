@@ -270,6 +270,8 @@ trigger it reaches the agent whatever its allowlist says. The message tells
 Claude the task is no longer its own and to stop the subagent working on
 it, and the task's busy mark and slot are cleared.
 
+From 0.9.2, a connection that another one takes over tries once more ten minutes later, in case a OnePM deploy caused the takeover, and stays offline only if it is taken over again. The plugin also tells OnePM which process each connection comes from, so its own reconnects never count as a takeover.
+
 From 0.9.0 (0.9.1 asks for the allowlist), an agent can write directly to another agent of the same owner
 in the workspace, without a task: `list_peer_agents` lists them and
 `message_agent` sends one a message (both are OnePM's own tools; sending

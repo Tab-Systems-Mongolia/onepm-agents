@@ -1,10 +1,13 @@
+import { randomUUID } from "node:crypto";
 import {
+  AGENT_CLIENT_HEADER,
   AGENT_EVENT_MESSAGE,
   AGENT_REPLACED_CLOSE_CODE,
   AGENT_SOCKET_PATH,
   API_KEY_HEADER,
   RECONNECT_MAX_MS,
   RECONNECT_MIN_MS,
+  REPLACED_RETRY_MS,
   SOCKET_KEEPALIVE_MESSAGE,
   SOCKET_KEEPALIVE_MS,
 } from "../constants/onepm.mjs";
@@ -19,13 +22,15 @@ const messageType = (data) => {
 
 // Node's WebSocket (undici) takes headers in its init object; native clients
 // send no Origin, so the server accepts the x-api-key header instead.
-const openSocket = (url, apiKey) =>
-  new WebSocket(url, { headers: { [API_KEY_HEADER]: apiKey } });
+const openSocket = (url, apiKey, clientId) =>
+  new WebSocket(url, {
+    headers: { [API_KEY_HEADER]: apiKey, [AGENT_CLIENT_HEADER]: clientId },
+  });
 
 // Keeps one live connection to <url>/api/ws/agent. Each AGENT_EVENT ping
 // calls onWake; the server's own presence for the agent comes from this
-// connection. A newer connection with the same key replaces this one, and
-// then it stays offline.
+// connection. A newer connection with the same key replaces this one: it
+// tries once more after REPLACED_RETRY_MS, and stays offline if replaced again.
 export const connectAgentSocket = ({
   baseUrl,
   apiKey,
@@ -33,13 +38,19 @@ export const connectAgentSocket = ({
   onReplaced,
   log,
   createSocket = openSocket,
+  replacedRetryMs = REPLACED_RETRY_MS,
 }) => {
+  const clientId = randomUUID();
   const url = `${baseUrl.replace(/^http/, "ws")}${AGENT_SOCKET_PATH}`;
   let current = null;
   let keepalive = null;
   let reconnectTimer = null;
   let delay = RECONNECT_MIN_MS;
   let stopped = false;
+  // When the current connection opened: one that lasted a while before being
+  // taken over gets the retry again.
+  let openedAt = 0;
+  let replacedBefore = false;
 
   const clearKeepalive = () => {
     if (keepalive) clearInterval(keepalive);
@@ -69,19 +80,32 @@ export const connectAgentSocket = ({
 
   const replaced = (socket) => {
     abandon(socket);
-    stopped = true;
-    log("another connection took over this agent key; staying offline");
-    onReplaced?.();
+    if (replacedBefore && Date.now() - openedAt < replacedRetryMs) {
+      stopped = true;
+      log("another connection took over this agent key again; staying offline");
+      onReplaced?.();
+      return;
+    }
+    replacedBefore = true;
+    log(
+      `another connection took over this agent key; trying again in ${Math.round(replacedRetryMs / 60_000)} min`,
+    );
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect();
+    }, replacedRetryMs);
   };
 
   const connect = () => {
     if (stopped) return;
-    const socket = createSocket(url, apiKey);
+    const socket = createSocket(url, apiKey, clientId);
     current = socket;
 
     socket.addEventListener("open", () => {
       if (current !== socket) return;
       log("connected");
+      openedAt = Date.now();
       delay = RECONNECT_MIN_MS;
       clearKeepalive();
       keepalive = setInterval(() => {

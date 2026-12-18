@@ -31,6 +31,12 @@ export const SOCKET_KEEPALIVE_MESSAGE = '{"type":"ping"}';
 export const SOCKET_KEEPALIVE_MS = 30_000;
 export const RECONNECT_MIN_MS = 5000;
 export const RECONNECT_MAX_MS = 60_000;
+// Sent with each connection, the same for one plugin process, so OnePM never
+// treats this process's own reconnect as another one taking over.
+export const AGENT_CLIENT_HEADER = "x-onepm-client";
+// After another connection took over, try once more after this long: the
+// takeover may have been a server switch. Taken over again, stay offline.
+export const REPLACED_RETRY_MS = 600_000;
 // Events are read again on this interval in case a wake ping was missed.
 export const POLL_MS = 120_000;
 export const SELF_RETRY_MS = 15_000;
