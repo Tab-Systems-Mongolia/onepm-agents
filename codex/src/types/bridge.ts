@@ -50,7 +50,7 @@ export interface Inbox {
   deferReply(reply: Reply): void;
 }
 export interface TurnServer {
-  openThread(prior: string | null): Promise<string>;
+  openThread(prior: string | null, repository?: string): Promise<string>;
   startTurn(
     thread: string,
     text: string,
@@ -64,8 +64,15 @@ export type Slot = {
   delivered: Set<number>;
   steer?: Promise<void>;
   finishing?: boolean;
+  isolated?: boolean;
 };
 export type SchedulerDeps = {
+  prepareJob?: (
+    event: QueuedEvent,
+  ) => Promise<
+    | { cwd: string; publish: (allowed: () => boolean) => Promise<string> }
+    | undefined
+  >;
   canDeliver: (event: QueuedEvent) => boolean;
   inbox: Inbox;
   getServer: () => Promise<TurnServer>;

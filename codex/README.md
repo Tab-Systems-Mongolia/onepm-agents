@@ -86,3 +86,32 @@ the same files in other standard OnePM profiles, the account's SSH directory
 and its default Codex login. Other files in the account may remain readable.
 A thread can run only when Codex reports the OnePM profile and workspace-write
 policy. Failed peer conversations end silently to avoid automatic reply loops.
+
+## Optional repository work on assignment
+
+Disabled by default. Use a dedicated service account with Git author identity,
+GitHub CLI access limited to the intended repository and HTTPS Git credentials
+(`gh auth setup-git`). Keep dependency caches available for offline tests.
+Create `state/repository.json` in the agent profile as its owner, mode 0600:
+
+```json
+{"projectId":"PROJECT_ID","repository":"OWNER/REPO","assigners":["TRUSTED_ACTOR_ID"]}
+```
+
+This grants listed assigners the ability to request code execution and draft
+PRs. Only include trusted IDs already allowed in access.json. Only new
+assignment events qualify. Comments, triggers and peer messages retain the
+normal MCP-only behavior. The task must belong to this project and still be
+assigned to this agent. Delete the file to disable publication.
+
+The bridge checks out main into a new jobs/ directory for each assignment.
+It keeps Git metadata in state/ and uses a fresh Codex thread. The shell
+runs under the existing workspace policy without extra approvals or network.
+A successful worker explicitly requests publication with a final READY_FOR_PR
+line. The host stages non-ignored files, checks the diff and assignment,
+pushes a new onepm/task-* branch and opens a draft PR. It never merges.
+The marker is a worker declaration, not independent test verification.
+Review CI and changes before merging. GitHub workflow, key and environment
+files are blocked. This is not a secret scanner. Only use trusted projects
+and isolated accounts without unrelated secrets. Check retained jobs/ and
+state/git-* directories after failures and remove them after review.

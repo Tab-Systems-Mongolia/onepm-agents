@@ -5,7 +5,7 @@ import {
   PERMISSION_PROFILE,
   RPC_TIMEOUT_MS,
   TURN_TIMEOUT_MS,
-  REPLY_INSTRUCTIONS,
+  replyInstructions,
   THREAD_OPTIONS,
   UNSUPPORTED_METHOD,
   MISSING_ROLLOUT,
@@ -145,11 +145,14 @@ export const connectAppServer = ({
     }
   });
 
-  const openThread = async (threadId: string | null) => {
+  const openThread = async (threadId: string | null, repository?: string) => {
     const options = {
       ...THREAD_OPTIONS,
-      cwd,
-      developerInstructions: REPLY_INSTRUCTIONS,
+      cwd: repository ?? cwd,
+      developerInstructions: repository
+        ? replyInstructions(true) +
+          " Implement the assigned task and test it. The bridge manages Git outside this checkout. Do not commit, push or publish yourself. Only after completing and testing the changes, end your summary with READY_FOR_PR on its own line to request a draft pull request. Otherwise explain what remains."
+        : replyInstructions(),
     };
     if (threadId && loadedThreads.has(threadId)) return threadId;
     // A thread created immediately before a crash might not have a rollout.
@@ -157,13 +160,11 @@ export const connectAppServer = ({
       threadId &&
       (await request("thread/resume", { ...options, threadId }).catch(
         (error) => {
-          if (
-            !(
-              error instanceof Error &&
-              "threadMissing" in error &&
-              error.threadMissing
-            )
-          )
+          if (!(
+            error instanceof Error &&
+            "threadMissing" in error &&
+            error.threadMissing
+          ))
             throw error;
           return null;
         },

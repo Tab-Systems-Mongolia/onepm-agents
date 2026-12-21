@@ -91,7 +91,7 @@ test("unattended Codex turns reach OnePM read and write tools", async (t) => {
   t.after(() => {
     api.close();
     api.closeAllConnections();
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
   });
   api.listen(0, "127.0.0.1");
   await once(api, "listening");

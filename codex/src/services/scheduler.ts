@@ -17,6 +17,7 @@ import { maskSecrets } from "../../../claude-code/src/lib/maskSecrets.mjs";
 
 export const createScheduler = ({
   inbox,
+  prepareJob,
   canDeliver,
   getServer,
   client,
@@ -41,16 +42,14 @@ export const createScheduler = ({
           if (peer) await client.messageAgent(peer, reply.text);
           else await client.postComment(chatId, reply.text);
         } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              "status" in error &&
-              typeof error.status === "number" &&
-              error.status >= HTTP_BAD_REQUEST &&
-              error.status < HTTP_SERVER_ERROR &&
-              error.status !== HTTP_RATE_LIMIT
-            )
-          ) {
+          if (!(
+            error instanceof Error &&
+            "status" in error &&
+            typeof error.status === "number" &&
+            error.status >= HTTP_BAD_REQUEST &&
+            error.status < HTTP_SERVER_ERROR &&
+            error.status !== HTTP_RATE_LIMIT
+          )) {
             inbox.deferReply(reply);
             log("OnePM reply could not be posted; it will be retried");
             return;
@@ -96,18 +95,34 @@ export const createScheduler = ({
       const server = await getServer();
       if (stopped) return;
       slot.server = server;
-      slot.threadId = await server.openThread(inbox.thread(chatId));
+      const job = peer ? undefined : await prepareJob?.(event);
       if (stopped || !checkSender(event)) return;
-      inbox.remember(chatId, slot.threadId);
+      slot.isolated = !!job;
+      slot.threadId = await server.openThread(
+        job ? null : inbox.thread(chatId),
+        job?.cwd,
+      );
+      if (stopped || !checkSender(event)) return;
+      if (!job) inbox.remember(chatId, slot.threadId);
       if (typing) {
         mark();
         timer = setInterval(mark, typing.keepaliveIntervalMs);
       }
       // A second event may already be queued before the turn has an ID.
       inbox.markInFlight(event.sequence, true);
-      const final = await server.startTurn(slot.threadId, content, pump);
+      let final = await server.startTurn(slot.threadId, content, pump);
       slot.finishing = true;
       await slot.steer;
+      if (job && final.trimEnd().endsWith("\nREADY_FOR_PR")) {
+        final = final.trimEnd().slice(0, -"READY_FOR_PR".length);
+        try {
+          const url = await job.publish(() => !stopped && canDeliver(event));
+          final += "Draft PR: " + url;
+        } catch {
+          final +=
+            "Draft PR publication could not be confirmed. Check the retained local job and remote branch before retrying.";
+        }
+      }
       const parts =
         peer && final.trim() === "NO_REPLY"
           ? []
@@ -143,6 +158,7 @@ export const createScheduler = ({
     const existing = active.get(event.chatId);
     if (existing) {
       if (
+        existing.isolated ||
         existing.finishing ||
         existing.steer ||
         !existing.threadId ||
