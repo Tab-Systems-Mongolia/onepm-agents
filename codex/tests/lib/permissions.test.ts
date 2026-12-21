@@ -40,8 +40,10 @@ test("terminal and event workers isolate prompts and approvals", () => {
   for (const args of [worker, terminal]) {
     assert.ok(args.includes("features.memories=false"));
     assert.ok(
-      args.includes(
-        'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"]',
+      args.some((arg) =>
+        arg.startsWith(
+          'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"',
+        ),
       ),
     );
     assert.ok(args.join(" ").includes('"/srv/profile/.env" = "deny"'));

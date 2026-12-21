@@ -258,3 +258,58 @@ test("revoking access skips queued turns, pending startup and follow-ups", async
   );
   assert.equal(inbox.replies().length, 0);
 });
+
+test(
+  "isolates repository work and reports the host's draft URL only on completion",
+  { timeout: 3000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "onepm-pr-"));
+    const inbox = createInbox(dir);
+    const replies: string[] = [];
+    let published = 0;
+    const scheduler = createScheduler({
+      inbox,
+      canDeliver: () => true,
+      prepareJob: async () => ({
+        cwd: dir,
+        publish: async (allowed) => {
+          assert.ok(allowed());
+          published++;
+          return "https://github.com/owner/repo/pull/4";
+        },
+      }),
+      getServer: async () => ({
+        openThread: async (prior, cwd) => {
+          assert.equal(prior, null);
+          assert.equal(cwd, dir);
+          return "isolated";
+        },
+        startTurn: async (_, text) => text,
+        steer: async () => false,
+      }),
+      busy: { typingFor: () => null },
+      client: {
+        postComment: async (_, text) => replies.push(text),
+        messageAgent: async () => assert.fail(),
+      },
+      log: assert.fail,
+    });
+    t.after(() => {
+      scheduler.stop();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    inbox.enqueue({ chatId: "task", sequence: 1, content: "failed tests" });
+    inbox.enqueue({
+      chatId: "task",
+      sequence: 2,
+      content: "Passed\nREADY_FOR_PR",
+    });
+    scheduler.wake();
+    while (replies.length < 2) await delay(10);
+    assert.equal(published, 1);
+    assert.deepEqual(replies, [
+      "failed tests",
+      "Passed\nDraft PR: https://github.com/owner/repo/pull/4",
+    ]);
+  },
+);

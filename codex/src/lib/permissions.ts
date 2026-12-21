@@ -22,6 +22,8 @@ export const codexArgs = (
     join(profiles, "**", "codex-home", "**"),
     ...(!interactive
       ? [
+          join(home, ".config", "gh", "**"),
+          join(home, ".git-credentials"),
           join(profile, "terminal", "**"),
           join(profiles, "**", "terminal", "**"),
         ]
@@ -40,7 +42,9 @@ export const codexArgs = (
     "-c",
     "features.memories=false",
     "-c",
-    'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"]',
+    interactive
+      ? 'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"]'
+      : 'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY","GH_*","GITHUB_*","GIT_*"]',
     "-c",
     `default_permissions="${PERMISSION_PROFILE}"`,
     "-c",

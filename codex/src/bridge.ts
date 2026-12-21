@@ -14,6 +14,7 @@ import { createAccessReporter } from "../../claude-code/src/services/accessRepor
 import { createEventFeed } from "../../claude-code/src/services/eventFeed.mjs";
 import { createStateFiles } from "../../claude-code/src/services/stateFiles.mjs";
 import {
+  prepareRepositoryJob,
   connectAppServer,
   connectProfile,
   createAgentClient,
@@ -94,6 +95,13 @@ const inbox = createInbox(stateDir, (report) => terminal?.report(report));
 const secrets = [apiKey, process.env.OPENAI_API_KEY];
 const scheduler = createScheduler({
   inbox,
+  prepareJob: (event) =>
+    prepareRepositoryJob(event, {
+      profile: profileRoot,
+      projectId: self.projectId,
+      agentId: self.id,
+      task: (id) => client.task(id),
+    }),
   canDeliver: ({ sender }) =>
     Boolean(
       sender &&
