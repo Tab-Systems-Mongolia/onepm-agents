@@ -111,7 +111,7 @@ already allowed in access.json. Delete the file to disable code mode.
 **What starts code work.** An assignment by a listed assigner, or a mention by
 one on a task whose pull request this bridge opened. The task must belong to
 this project and still be assigned to this agent. Everything else, including
-mentions OnePM Assistant wrote for someone, stays MCP-only. If asked for code
+mentions and assignments OnePM Assistant made for someone, stays MCP-only. If asked for code
 there, the agent answers with one sentence about code mode.
 
 **New work.** The bridge checks out the target branch into a new jobs/
@@ -187,7 +187,9 @@ published.
 **Worker environment.** Workers and setup inherit only `WORKER_ENV` (PATH,
 HOME, locale and a few toolchain variables), and can't read the common
 credential stores in `HIDDEN_HOME_PATHS` (cloud, registry, Git and other agent
-runtimes' files).
+runtimes' files). One permission profile serves every worker, so any worker can
+still read other jobs' checkouts under jobs/: denying jobs/ would also deny
+each job its own folder.
 
 The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment

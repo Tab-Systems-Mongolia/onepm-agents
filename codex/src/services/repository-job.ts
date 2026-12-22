@@ -76,7 +76,9 @@ const trustedRequest = (
 ) => {
   const { kind, actorId, via } = event.sender ?? {};
   if ((kind !== "assignment" && kind !== "mention") || !actorId) return;
-  if (kind === "mention" && via) return;
+  // Only the person's own action counts, never one the Assistant made for
+  // them: that event stays an ordinary, code-free turn.
+  if (via) return;
   const config = readRepositoryConfig(profile, projectId);
   if (!config?.assigners.includes(actorId)) return;
   return { kind, actorId, config };
@@ -369,11 +371,15 @@ export const prepareRepositoryJob = async (
   const publishFrom = async (tree: string, check: () => Promise<void>) => {
     const git = (...args: string[]) => gitIn(tree, ...args);
     await git("add", "-A");
+    // Without rename detection both sides of a move are listed, so a
+    // protected file moved elsewhere still counts as touched.
     const raw = await git(
       "diff",
       "--cached",
       "--raw",
       "-z",
+      "--no-renames",
+      "--no-ext-diff",
       "--ignore-submodules=none",
     );
     if (
@@ -388,7 +394,16 @@ export const prepareRepositoryJob = async (
       throw new JobRefusal(
         "The changes add, change or remove a submodule, which I don't publish. I did not publish them.",
       );
-    const paths = (await git("diff", "--cached", "--name-only", "-z"))
+    const paths = (
+      await git(
+        "diff",
+        "--cached",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        "--no-ext-diff",
+      )
+    )
       .split("\0")
       .filter(Boolean);
     if (!paths.length) throw new Error("No changes");

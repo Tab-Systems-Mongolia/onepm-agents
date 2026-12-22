@@ -7,6 +7,7 @@ import {
   rmSync,
   readFileSync,
   existsSync,
+  renameSync,
   readdirSync,
   statSync,
   linkSync,
@@ -735,4 +736,49 @@ test("a file that grows while it is copied refuses the job", async (t) => {
   writer.kill("SIGKILL");
   assert.deepEqual(world.pushes, []);
   assert.deepEqual(copies(profile), []);
+});
+
+test("renaming or copying a protected file away is still refused", async (t) => {
+  const { remote, git, world, send } = fixture(t);
+  mkdirSync(join(remote, ".github", "workflows"), { recursive: true });
+  writeFileSync(
+    join(remote, ".github", "workflows", "ci.yml"),
+    "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+  );
+  git(remote, "add", ".");
+  git(remote, "commit", "-qm", "ci");
+  const job = await send("assignment").job;
+  assert.ok(job);
+  mkdirSync(join(job.cwd, "docs"));
+  renameSync(
+    join(job.cwd, ".github", "workflows", "ci.yml"),
+    join(job.cwd, "docs", "ci.yml"),
+  );
+  await assert.rejects(job.publish(() => true), /Protected files/);
+  assert.deepEqual(world.pushes, []);
+});
+
+test("an assignment OnePM Assistant made for an assigner starts no job", async (t) => {
+  const { profile, world, send } = fixture(t);
+  // As queued by the bridge: the sender keeps `via`.
+  const event = { sequence: 1, actorId: "owner", kind: "assignment", via: "assistant" };
+  const queued = queuedEvent(
+    formatEvent({ ...event, taskId: "task", id: "e" }, { taskKey: "K-5" }),
+    event,
+  );
+  assert.equal(queued?.sender?.via, "assistant");
+  const options = {
+    profile,
+    projectId: "project",
+    agentId: "agent",
+    task: async () => ({ projectId: "project", assigneeId: "agent", number: 5 }),
+  };
+  assert.ok(queued);
+  assert.equal(needsRepositoryJob(queued, options), false);
+  assert.equal(await prepareRepositoryJob(queued, options), undefined);
+  const assisted = send("assignment", "", { via: "assistant" });
+  assert.equal(assisted.needs, false);
+  assert.equal(await assisted.job, undefined);
+  assert.deepEqual(world.pushes, []);
+  assert.ok(await send("assignment").job);
 });
