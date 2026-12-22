@@ -76,5 +76,30 @@ export const HIDDEN_HOME_PATHS = [
   ".config/hcloud/**",
   ".config/anthropic/**",
   ".config/configstore/**",
+  ".config/gh/**",
+  ".git-credentials",
   ".onepm-agent/**",
+  ".claude/**",
+  ".claude.json",
+  ".openclaw/**",
+  ".hermes/**",
+  ".codex/**",
+  ".gemini/**",
+];
+// The only variables event workers and workspace setup inherit (`*` matches
+// any characters). Everything else, tokens included, stays with the bridge.
+export const WORKER_ENV = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TERM",
+  "TZ",
+  "LANG",
+  "LC_*",
+  "NVM_DIR",
+  "NVM_BIN",
+  "PNPM_HOME",
 ];

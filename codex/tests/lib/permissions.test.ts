@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { appServerArgs, terminalArgs } from "../../src/lib/index.ts";
+import {
+  appServerArgs,
+  isWorkerEnv,
+  terminalArgs,
+} from "../../src/lib/index.ts";
 import {
   CODE_MODE_OFF,
   CODE_MODE_UNSTARTED,
+  WORKER_ENV,
   replyInstructions,
 } from "../../src/constants/index.ts";
 
@@ -44,15 +49,13 @@ test("terminal and event workers isolate prompts and approvals", () => {
   const terminal = terminalArgs("/srv/profile", "/users/service");
   for (const args of [worker, terminal]) {
     assert.ok(args.includes("features.memories=false"));
-    assert.ok(
-      args.some((arg) =>
-        arg.startsWith(
-          'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"',
-        ),
-      ),
-    );
     assert.ok(args.join(" ").includes('"/srv/profile/.env" = "deny"'));
   }
+  assert.ok(
+    terminal.includes(
+      'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"]',
+    ),
+  );
   assert.ok(worker.join(" ").includes('"/srv/profile/terminal/**" = "deny"'));
   assert.ok(
     !terminal.join(" ").includes('"/srv/profile/terminal/**" = "deny"'),
@@ -72,7 +75,7 @@ test("a turn without code access answers coding requests with one plain sentence
   assert.ok(!replyInstructions(true).includes("can't change code"));
 });
 
-test("event workers can't read common credential stores or the SSH agent", () => {
+test("event workers can't read common credential stores", () => {
   const worker = appServerArgs("/srv/profile", "/users/service").join(" ");
   for (const path of [
     "/users/service/.netrc",
@@ -81,9 +84,48 @@ test("event workers can't read common credential stores or the SSH agent", () =>
     "/users/service/.docker/**",
     "/users/service/.onepm-agent/**",
     "/users/service/.config/gcloud/**",
+    "/users/service/.config/gh/**",
+    "/users/service/.git-credentials",
+    "/users/service/.claude/**",
+    "/users/service/.claude.json",
+    "/users/service/.openclaw/**",
+    "/users/service/.hermes/**",
+    "/users/service/.codex/**",
+    "/users/service/.kube/**",
+    "/users/service/.gnupg/**",
+    "/users/service/.ssh/**",
   ])
     assert.ok(worker.includes(`"${path}" = "deny"`), path);
-  assert.match(worker, /"SSH_AUTH_SOCK"\]/);
+  // Each path once: a repeated key would make the TOML invalid.
+  const keys = [...worker.matchAll(/"([^"]+)" = "deny"/g)].map((m) => m[1]);
+  assert.equal(new Set(keys).size, keys.length);
   const terminal = terminalArgs("/srv/profile", "/users/service").join(" ");
   assert.ok(!terminal.includes('"/users/service/.npmrc" = "deny"'));
+});
+
+test("event workers and setup inherit only an allowlist of variables", () => {
+  const worker = appServerArgs("/srv/profile", "/users/service");
+  const policy = worker.find((arg) =>
+    arg.startsWith("shell_environment_policy."),
+  );
+  assert.equal(
+    policy,
+    `shell_environment_policy.include_only=${JSON.stringify(WORKER_ENV)}`,
+  );
+  for (const name of ["PATH", "HOME", "LC_ALL", "TMPDIR"])
+    assert.ok(isWorkerEnv(name), name);
+  for (const name of [
+    "ONEPM_AGENT_KEY",
+    "OPENAI_API_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GIT_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "AWS_SECRET_ACCESS_KEY",
+    "NPM_TOKEN",
+    "MY_PASSWORD",
+    "XPATH",
+    "PATHX",
+  ])
+    assert.ok(!isWorkerEnv(name), name);
 });

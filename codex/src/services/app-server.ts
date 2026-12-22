@@ -1,8 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { approvalResponse, textInput } from "../lib/index.ts";
+import { approvalResponse, isWorkerEnv, textInput } from "../lib/index.ts";
 import {
-  HIDDEN_ENV,
   PERMISSION_PROFILE,
   RPC_TIMEOUT_MS,
   TURN_TIMEOUT_MS,
@@ -249,7 +248,7 @@ export const connectAppServer = ({
         timeoutMs,
         env: Object.fromEntries(
           Object.keys(env ?? process.env)
-            .filter((name) => HIDDEN_ENV.test(name))
+            .filter((name) => !isWorkerEnv(name))
             .map((name) => [name, null]),
         ),
       },
