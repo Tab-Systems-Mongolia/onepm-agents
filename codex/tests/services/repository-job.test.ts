@@ -7,12 +7,14 @@ import {
   rmSync,
   readFileSync,
   existsSync,
+  readdirSync,
+  statSync,
   linkSync,
   symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   needsRepositoryJob,
   prepareRepositoryJob,
@@ -23,7 +25,8 @@ import {
   matchesBranch,
 } from "../../src/lib/index.ts";
 import { formatEvent } from "../../../claude-code/src/lib/eventMessage.mjs";
-import type { Exec } from "../../src/types/index.ts";
+import type { Exec, SnapshotLimits } from "../../src/types/index.ts";
+import { SNAPSHOT_LIMITS } from "../../src/constants/index.ts";
 
 test("trusted assignment checks out main and publishes only to the configured draft PR target", async (t) => {
   const profile = mkdtempSync(join(tmpdir(), "onepm-job-"));
@@ -124,7 +127,11 @@ const gitEnv = {
   GIT_COMMITTER_EMAIL: "test@example.org",
 };
 
-const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
+const fixture = (
+  t: { after: (fn: () => void) => void },
+  config = {},
+  snapshotLimits?: SnapshotLimits,
+) => {
   const profile = mkdtempSync(join(tmpdir(), "onepm-job-"));
   t.after(() => rmSync(profile, { recursive: true, force: true }));
   const remote = join(profile, "upstream");
@@ -167,6 +174,7 @@ const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
     beforeGit: (_args: string[]) => {},
   };
   const options = {
+    snapshotLimits,
     profile,
     projectId: "project",
     agentId: "agent",
@@ -668,4 +676,63 @@ test("the copy refuses a replaced job folder, escaping links, hard links and spe
   await job.publish(() => true);
   const branch = world.created[0][world.created[0].indexOf("--head") + 1];
   assert.match(git(remote, "ls-tree", branch, "alias"), /^120000 /);
+});
+
+const copies = (profile: string) =>
+  readdirSync(join(profile, "state")).filter((name) => name.startsWith("tree-"));
+
+test("the copy stops at its limits and is always removed", async (t) => {
+  const limits = { ...SNAPSHOT_LIMITS, maxFileBytes: 1000, maxEntries: 20 };
+  const { profile, world, send } = fixture(t, {}, limits);
+  const refused = async (plant: (cwd: string) => void, reason: RegExp) => {
+    const job = await send("assignment").job;
+    assert.ok(job);
+    writeFileSync(join(job.cwd, "file"), "changed");
+    plant(job.cwd);
+    await assert.rejects(job.publish(() => true), reason);
+    assert.deepEqual(copies(profile), []);
+  };
+  await refused(
+    (cwd) => writeFileSync(join(cwd, "big"), "x".repeat(1001)),
+    /larger than 1000 bytes/,
+  );
+  await refused((cwd) => {
+    for (let index = 0; index < 25; index++)
+      writeFileSync(join(cwd, "many-" + index), "x");
+  }, /more than 20 files and folders/);
+  assert.deepEqual(world.pushes, []);
+
+  const job = await send("assignment").job;
+  assert.ok(job);
+  writeFileSync(join(job.cwd, "file"), "changed");
+  await job.publish(() => true);
+  assert.equal(world.pushes.length, 1);
+  assert.deepEqual(copies(profile), []);
+});
+
+test("a file that grows while it is copied refuses the job", async (t) => {
+  const size = 2 * 1024 * 1024;
+  const { profile, world, send } = fixture(t, {}, {
+    ...SNAPSHOT_LIMITS,
+    // Small reads make the copy slow enough for the writer to append.
+    chunkBytes: 16,
+  });
+  const job = await send("assignment").job;
+  assert.ok(job);
+  const growing = join(job.cwd, "growing");
+  writeFileSync(growing, "x".repeat(size));
+  const writer = spawn("/bin/sh", ["-c", "while :; do printf x >> growing; done"], {
+    cwd: job.cwd,
+    stdio: "ignore",
+  });
+  t.after(() => writer.kill("SIGKILL"));
+  while (statSync(growing).size === size)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  await assert.rejects(
+    job.publish(() => true),
+    /changed while it was copied/,
+  );
+  writer.kill("SIGKILL");
+  assert.deepEqual(world.pushes, []);
+  assert.deepEqual(copies(profile), []);
 });

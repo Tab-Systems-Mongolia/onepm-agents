@@ -29,3 +29,10 @@ export type RepositoryJob = {
   publish: (allowed: () => boolean) => Promise<string>;
 };
 export type FileIdentity = { dev: number; ino: number };
+export type SnapshotLimits = {
+  maxFileBytes: number;
+  maxTotalBytes: number;
+  maxEntries: number;
+  deadlineMs: number;
+  chunkBytes: number;
+};

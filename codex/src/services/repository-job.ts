@@ -11,6 +11,7 @@ import {
   PROTECTED_FILES,
   SAFE_GIT_CONFIG,
   SETUP_TIMEOUT_MS,
+  SNAPSHOT_LIMITS,
   UNCOPIED_DIRECTORY,
 } from "../constants/index.ts";
 import {
@@ -31,6 +32,7 @@ import type {
   QueuedEvent,
   RepositoryJob,
   RepositoryPull,
+  SnapshotLimits,
 } from "../types/index.ts";
 
 const execute = promisify(execFile);
@@ -62,6 +64,7 @@ type Options = {
   agentId: string;
   task: (id: string) => Promise<Task>;
   run?: typeof command;
+  snapshotLimits?: SnapshotLimits;
 };
 
 // Events name the actor OnePM authenticated. The comment list doesn't say
@@ -115,7 +118,14 @@ const singleBase = (bases: string[] = [], patterns: string[]) => {
 
 export const prepareRepositoryJob = async (
   event: QueuedEvent,
-  { profile, projectId, agentId, task, run = command }: Options,
+  {
+    profile,
+    projectId,
+    agentId,
+    task,
+    run = command,
+    snapshotLimits = SNAPSHOT_LIMITS,
+  }: Options,
 ): Promise<RepositoryJob | undefined> => {
   const request = trustedRequest(event, { profile, projectId });
   if (!request) return;
@@ -259,6 +269,14 @@ export const prepareRepositoryJob = async (
   // tree, which no sandbox can reach, so nothing can change it any more.
   const snapshot = async (outcome: string) => {
     const tree = await mkdtemp(join(profile, "state", "tree-"));
+    try {
+      return await fillSnapshot(tree, outcome);
+    } catch (error) {
+      await rm(tree, { recursive: true, force: true });
+      throw error;
+    }
+  };
+  const fillSnapshot = async (tree: string, outcome: string) => {
     const trackedDirectories = new Set(
       (await gitIn(tree, "ls-files", "--cached", "-z"))
         .split("\0")
@@ -277,6 +295,7 @@ export const prepareRepositoryJob = async (
         (path) =>
           basename(path) === UNCOPIED_DIRECTORY &&
           !trackedDirectories.has(path),
+        snapshotLimits,
       );
       if (await findNestedGit(tree))
         throw new JobRefusal("The checkout has a nested Git repository.");
@@ -341,6 +360,13 @@ export const prepareRepositoryJob = async (
     };
     await check();
     const tree = await snapshot("I did not publish it.");
+    try {
+      return await publishFrom(tree, check);
+    } finally {
+      await rm(tree, { recursive: true, force: true });
+    }
+  };
+  const publishFrom = async (tree: string, check: () => Promise<void>) => {
     const git = (...args: string[]) => gitIn(tree, ...args);
     await git("add", "-A");
     const raw = await git(

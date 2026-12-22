@@ -177,7 +177,9 @@ state/tree-* folder that no sandbox can reach, and Git, with the bridge's own
 metadata, reads only the copy. The copy follows nothing: the folder must still
 be the one created for the job, links are copied as links and only when they
 stay inside it, and a `.git` entry, a hard link, a device, socket or pipe
-refuses the job. `node_modules` folders without tracked files aren't copied,
+refuses the job, as does a file over 50 MB, more than 1 GB or 200,000 entries
+in all, or a copy taking over 120 seconds (`SNAPSHOT_LIMITS`). The copy is
+removed when Git is done. `node_modules` folders without tracked files aren't copied,
 so installed dependencies are never published. Git runs with submodules
 ignored and fsmonitor and hooks off, and changes to submodule entries are never
 published.
@@ -191,4 +193,4 @@ The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment
 files are blocked. This is not a secret scanner. Only use trusted projects
 and isolated accounts without unrelated secrets. Check retained jobs/ and
-state/git-* and state/tree-* directories after failures and remove them after review.
+state/git-* directories after failures and remove them after review.

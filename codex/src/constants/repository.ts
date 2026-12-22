@@ -34,7 +34,16 @@ export const LINE_BREAK = /<br\s*\/?>|\r?\n/i;
 export const BASE_LINE = /^(?:@mention\s+)*base:\s*([^\s<>&]+)\s*$/;
 // Branches the bridge creates and pushes to. Never a target.
 export const BOT_BRANCH_PREFIX = "onepm/";
-export const COPY_CHUNK_BYTES = 1 << 20;
+const MEGABYTE = 1024 * 1024;
+// What host Git's copy of a checkout may hold, and how long copying may block
+// the bridge, before the job is refused.
+export const SNAPSHOT_LIMITS = {
+  maxFileBytes: 50 * MEGABYTE,
+  maxTotalBytes: 1024 * MEGABYTE,
+  maxEntries: 200_000,
+  deadlineMs: 120_000,
+  chunkBytes: MEGABYTE,
+};
 export const EXECUTABLE_BIT = 0o100;
 // Not copied for host Git unless Git tracks files inside: installed
 // dependencies are never published.
