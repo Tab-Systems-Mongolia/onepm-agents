@@ -146,9 +146,27 @@ shell line, run in order before the worker starts. Dependency scripts are
 untrusted code, so they run through Codex in the worker's own sandbox: no
 network, credentials or access to state/. Before the first one the bridge checks
 that the sandbox hides its state. Tools that download packages or write to a
-cache outside the job directory fail: `pnpm install --offline` does, because
-pnpm writes to its store. A failed step, or one that changes files Git tracks or
-doesn't ignore, stops the job. No `.env` file is ever copied.
+cache outside the job directory fail. A failed step, or one that changes files
+Git tracks or doesn't ignore, stops the job. No `.env` file is ever copied.
+
+For pnpm, install offline from the host's existing store, which the sandbox can
+read but not write. Name the store explicitly: without `--store-dir`, pnpm sees
+that it can't write to the default store and silently picks an empty one in the
+temporary folder, so `--offline` fails with `ERR_PNPM_NO_OFFLINE_TARBALL`. Find
+the path with `pnpm store path` as the bridge's user:
+
+```json
+"setup": [["pnpm", "install", "--offline", "--frozen-lockfile",
+  "--store-dir", "/Users/USER/Library/pnpm/store/v3",
+  "--config.package-import-method=clone-or-copy",
+  "--config.side-effects-cache=false"]]
+```
+
+`clone-or-copy` gives the job its own copies, never hard links into the store,
+so nothing the worker writes in node_modules can change the store. With the side
+effects cache off, install scripts never write build output into it. Only
+packages already in the store install; run `pnpm install` yourself, outside the
+bridge, when the lockfile gains new ones.
 
 **Git on the worker's files.** The worker controls every file in the checkout.
 Before any Git command reads it, the bridge refuses a job whose checkout holds a
