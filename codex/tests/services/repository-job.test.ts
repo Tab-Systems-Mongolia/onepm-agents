@@ -6,6 +6,7 @@ import {
   writeFileSync,
   rmSync,
   readFileSync,
+  existsSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -405,4 +406,87 @@ test("workspace setup runs in order and only behind a working sandbox", async (t
     configure({ setup: bad });
     await assert.rejects(send("assignment").job, /Invalid setup/);
   }
+});
+
+// A worker controls every file in the checkout, including a nested
+// repository whose own config names a command (core.fsmonitor). Git would
+// run that command on the host, outside the sandbox, with the bridge's
+// GitHub credentials.
+const plantRepository = (
+  directory: string,
+  marker: string,
+  git: (cwd: string, ...args: string[]) => string,
+) => {
+  const hook = marker + ".sh";
+  writeFileSync(hook, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`, { mode: 0o755 });
+  mkdirSync(directory, { recursive: true });
+  git(directory, "init", "-q");
+  writeFileSync(join(directory, "inner"), "x");
+  git(directory, "add", "inner");
+  git(directory, "commit", "-qm", "inner");
+  git(directory, "config", "core.fsmonitor", hook);
+  assert.equal(existsSync(marker), false);
+};
+
+test("setup refuses a nested repository and never runs its commands on the host", async (t) => {
+  const { profile, remote, git, send } = fixture(t, { setup: [["plant"]] });
+  // The base already records a submodule, as a gitlink, at sub.
+  git(
+    remote,
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    "160000,1111111111111111111111111111111111111111,sub",
+  );
+  git(remote, "commit", "-qm", "submodule");
+  const marker = join(profile, "host-command-ran");
+  const exec: Exec = async (command, cwd) => {
+    if (command[0] === "/bin/cat")
+      return { exitCode: command[1] === "/dev/null" ? 0 : 1 };
+    plantRepository(join(cwd, "sub"), marker, git);
+    return { exitCode: 0 };
+  };
+  const job = await send("assignment").job;
+  assert.ok(job?.setup);
+  await assert.rejects(job.setup(exec), /nested Git repository/);
+  assert.equal(existsSync(marker), false);
+});
+
+test("publish refuses nested repositories and gitlinks, and pushes nothing", async (t) => {
+  const { profile, git, world, send } = fixture(t);
+  const marker = join(profile, "host-command-ran");
+  const planted = async (plant: (cwd: string) => void) => {
+    const job = await send("assignment").job;
+    assert.ok(job);
+    writeFileSync(join(job.cwd, "file"), "changed");
+    plant(job.cwd);
+    await assert.rejects(job.publish(() => true), /nested Git repository/);
+  };
+  await planted((cwd) => plantRepository(join(cwd, "deep", "sub"), marker, git));
+  await planted((cwd) => {
+    mkdirSync(join(cwd, "pointer"));
+    writeFileSync(join(cwd, "pointer", ".git"), "gitdir: /elsewhere\n");
+  });
+  await planted((cwd) => mkdirSync(join(cwd, ".git")));
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(world.pushes, []);
+  assert.deepEqual(world.created, []);
+});
+
+test("publish refuses changes to a submodule entry", async (t) => {
+  const { remote, git, world, send } = fixture(t);
+  git(
+    remote,
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    "160000,1111111111111111111111111111111111111111,sub",
+  );
+  git(remote, "commit", "-qm", "submodule");
+  const job = await send("assignment").job;
+  assert.ok(job);
+  writeFileSync(join(job.cwd, "file"), "changed");
+  rmSync(join(job.cwd, "sub"), { recursive: true, force: true });
+  await assert.rejects(job.publish(() => true), /submodule/);
+  assert.deepEqual(world.pushes, []);
 });

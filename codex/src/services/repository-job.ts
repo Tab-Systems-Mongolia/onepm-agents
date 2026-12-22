@@ -5,11 +5,14 @@ import { promisify } from "node:util";
 import {
   COMMAND_TIMEOUT_MS,
   DEFAULT_BASE,
+  GITLINK_MODE,
   PRIVATE_DIR_MODE,
   PROTECTED_FILES,
+  SAFE_GIT_CONFIG,
   SETUP_TIMEOUT_MS,
 } from "../constants/index.ts";
 import {
+  findNestedGit,
   isSafeBranch,
   JobRefusal,
   matchesBranch,
@@ -201,8 +204,7 @@ export const prepareRepositoryJob = async (
     run(
       "git",
       [
-        "-c",
-        "core.hooksPath=/dev/null",
+        ...SAFE_GIT_CONFIG.flatMap((setting) => ["-c", setting]),
         "--git-dir=" + metadata,
         "--work-tree=" + cwd,
         ...args,
@@ -221,6 +223,14 @@ export const prepareRepositoryJob = async (
     event.taskKey && /^[A-Za-z0-9_]+-\d+$/.test(event.taskKey)
       ? event.taskKey
       : "Task " + number;
+
+  // Checked before any Git command reads files the worker could have written.
+  const refuseNestedGit = async (outcome: string) => {
+    if (await findNestedGit(cwd))
+      throw new JobRefusal(
+        `The checkout contains a nested Git repository (a .git file or folder below its root), so I left it alone. ${outcome}`,
+      );
+  };
 
   const setup = async (exec: Exec) => {
     // Fail closed: these commands run repository code, so first prove that
@@ -241,7 +251,8 @@ export const prepareRepositoryJob = async (
           `Workspace setup step ${index + 1} failed with exit code ${exitCode}. I did not start.`,
         );
     }
-    if (await git("status", "--porcelain"))
+    await refuseNestedGit("I did not start.");
+    if (await git("status", "--porcelain", "--ignore-submodules=all"))
       throw new JobRefusal(
         "Workspace setup changed files that Git tracks or doesn't ignore. I did not start.",
       );
@@ -260,7 +271,27 @@ export const prepareRepositoryJob = async (
       if (pull) await checkOpen(pull);
     };
     await check();
+    await refuseNestedGit("I did not publish it.");
     await git("add", "-A");
+    const raw = await git(
+      "diff",
+      "--cached",
+      "--raw",
+      "-z",
+      "--ignore-submodules=none",
+    );
+    if (
+      raw
+        .split("\0")
+        .some(
+          (field) =>
+            field.startsWith(":") &&
+            field.slice(1).split(" ").slice(0, 2).includes(GITLINK_MODE),
+        )
+    )
+      throw new JobRefusal(
+        "The changes add, change or remove a submodule, which I don't publish. I did not publish them.",
+      );
     const paths = (await git("diff", "--cached", "--name-only", "-z"))
       .split("\0")
       .filter(Boolean);

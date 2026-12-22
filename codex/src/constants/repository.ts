@@ -9,3 +9,16 @@ export const HIDDEN_ENV =
   /^(ONEPM_AGENT_KEY|OPENAI_API_KEY|GH_.*|GITHUB_.*|GIT_.*)$/;
 export const PROTECTED_FILES =
   /(^|\/)(\.github|\.gitmodules|\.env[^/]*|\.npmrc|\.ssh|[^/]*\.(pem|key))(\/|$)/i;
+// Applied to every host-side Git command. The worker controls the checkout,
+// so Git must never enter a nested repository or submodule there: its config
+// (core.fsmonitor and others) would run commands on the host.
+export const SAFE_GIT_CONFIG = [
+  "core.hooksPath=/dev/null",
+  "core.fsmonitor=false",
+  "diff.ignoreSubmodules=all",
+  "status.submoduleSummary=false",
+  "submodule.recurse=false",
+  "fetch.recurseSubmodules=false",
+  "push.recurseSubmodules=no",
+];
+export const GITLINK_MODE = "160000";

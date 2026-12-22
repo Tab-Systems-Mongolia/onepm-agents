@@ -150,6 +150,12 @@ cache outside the job directory fail: `pnpm install --offline` does, because
 pnpm writes to its store. A failed step, or one that changes files Git tracks or
 doesn't ignore, stops the job. No `.env` file is ever copied.
 
+**Git on the worker's files.** The worker controls every file in the checkout.
+Before any Git command reads it, the bridge refuses a job whose checkout holds a
+`.git` file or folder below its root, so Git can't enter a nested repository and
+run commands its config names. Git runs with submodules ignored and fsmonitor
+and hooks off, and changes to submodule entries are never published.
+
 The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment
 files are blocked. This is not a secret scanner. Only use trusted projects
