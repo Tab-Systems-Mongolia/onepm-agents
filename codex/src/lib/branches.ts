@@ -1,4 +1,11 @@
-import { MAX_REF_LENGTH } from "../constants/index.ts";
+import {
+  BASE_LINE,
+  MARKDOWN_FENCE,
+  MAX_REF_LENGTH,
+  QUOTED_ELEMENT,
+  QUOTED_OPENING,
+} from "../constants/index.ts";
+import { readableText } from "../../../claude-code/src/lib/eventMessage.mjs";
 
 // Stricter than git: the name is also a command argument and part of a refspec.
 export const isSafeBranch = (name: string) =>
@@ -26,13 +33,26 @@ export const matchesBranch = (name: string, patterns: string[]) =>
     ).test(name),
   );
 
-// Event content is a header (task title, sender), a blank line, then the
-// comment. Only the comment counts: anyone may have written the title.
-export const requestedBases = (content: string) => {
-  const start = content.indexOf("\n\n");
-  if (start < 0) return [];
-  return content
-    .slice(start)
+// Reads `base:` lines from the comment as its author sent it (HTML or
+// Markdown), before it is flattened into the event text. Quoted and code
+// blocks hold words the author repeated, not their own request, so they
+// never count.
+export const requestedBases = (comment: string | null | undefined) => {
+  let html = comment ?? "";
+  for (let previous = ""; previous !== html; ) {
+    previous = html;
+    html = html.replace(QUOTED_ELEMENT, "");
+  }
+  const unclosed = QUOTED_OPENING.exec(html);
+  if (unclosed) html = html.slice(0, unclosed.index);
+  const text: string = readableText(html);
+  let fenced = false;
+  return text
     .split("\n")
-    .flatMap((line) => /^\s*base:\s*(.*?)\s*$/.exec(line)?.[1] ?? []);
+    .filter((line) => {
+      if (MARKDOWN_FENCE.test(line)) fenced = !fenced;
+      else if (!fenced) return true;
+      return false;
+    })
+    .flatMap((line) => BASE_LINE.exec(line)?.[1] ?? []);
 };

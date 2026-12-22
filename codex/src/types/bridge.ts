@@ -13,6 +13,8 @@ export type Delivery = {
   content: string;
   meta: { chat_id?: string; task_key?: string };
 };
+// What the feed knew about the event before formatting it.
+export type DeliveryDetails = { text?: string | null };
 export type TaskReport = {
   ticket: string;
   outcome: string;
@@ -24,6 +26,8 @@ export type QueuedEvent = {
   taskKey?: string;
   chatId: string;
   content: string;
+  // Target branches named in the comment itself, outside quotes and code.
+  bases?: string[];
   inFlight?: boolean;
 };
 export type Reply = {

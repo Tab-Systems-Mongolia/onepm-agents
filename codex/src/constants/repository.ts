@@ -22,3 +22,10 @@ export const SAFE_GIT_CONFIG = [
   "push.recurseSubmodules=no",
 ];
 export const GITLINK_MODE = "160000";
+// An innermost quote or code element: one that holds no element of its kind.
+export const QUOTED_ELEMENT =
+  /<(blockquote|pre|code)\b[^>]*>(?:(?!<\1\b)[\s\S])*?<\/\1\s*>/gi;
+export const QUOTED_OPENING = /<(blockquote|pre|code)\b/i;
+export const MARKDOWN_FENCE = /^ {0,3}(```|~~~)/;
+// Indented four spaces or quoted with `>`, a Markdown line is not a request.
+export const BASE_LINE = /^ {0,3}base:\s*(.*?)\s*$/;

@@ -15,7 +15,12 @@ import {
   needsRepositoryJob,
   prepareRepositoryJob,
 } from "../../src/services/repository-job.ts";
-import { requestedBases, matchesBranch } from "../../src/lib/index.ts";
+import {
+  queuedEvent,
+  requestedBases,
+  matchesBranch,
+} from "../../src/lib/index.ts";
+import { formatEvent } from "../../../claude-code/src/lib/eventMessage.mjs";
 import type { Exec } from "../../src/types/index.ts";
 
 test("trusted assignment checks out main and publishes only to the configured draft PR target", async (t) => {
@@ -193,6 +198,7 @@ const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
       chatId: "task",
       sequence: 1,
       content: `OnePM taskId: task\n[K-5] Title\nOwner wrote:\n\n${text}`,
+      bases: requestedBases(text),
       sender: { actorId: "owner", kind, ...sender },
     };
     return {
@@ -357,8 +363,7 @@ test("disallowed and malicious target branches are refused", async (t) => {
     await assert.rejects(send("assignment").job, /Invalid baseBranches/);
   }
   assert.ok(!matchesBranch("featXa", ["feat.a"]));
-  assert.deepEqual(requestedBases("base: evil title\nOwner wrote:\n\nhi"), []);
-  assert.deepEqual(requestedBases("t\n\n> base: quoted\nuse base: x"), []);
+  assert.deepEqual(requestedBases("> base: quoted\nuse base: x"), []);
 });
 
 test("workspace setup runs in order and only behind a working sandbox", async (t) => {
@@ -489,4 +494,60 @@ test("publish refuses changes to a submodule entry", async (t) => {
   rmSync(join(job.cwd, "sub"), { recursive: true, force: true });
   await assert.rejects(job.publish(() => true), /submodule/);
   assert.deepEqual(world.pushes, []);
+});
+
+test("base lines in quotes, code or the task title don't choose the target branch", async (t) => {
+  const { profile } = fixture(t, { baseBranches: ["main", "release/*"] });
+  const options = {
+    profile,
+    projectId: "project",
+    agentId: "agent",
+    task: async () => ({ projectId: "project", assigneeId: "agent", number: 5 }),
+  };
+  // As the bridge queues it: formatted by the shared feed, then mapped.
+  const delivered = (text: string, taskTitle = "Title") => {
+    const event = {
+      sequence: 1,
+      actorId: "owner",
+      kind: "mention",
+    };
+    const details = { taskKey: "K-5", taskTitle, actorName: "Owner", text };
+    const formatted = formatEvent(
+      { ...event, taskId: "task", id: "event" },
+      details,
+    );
+    const queued = queuedEvent(formatted, event, details);
+    assert.ok(queued);
+    return queued;
+  };
+  for (const text of [
+    "<p>@bot see below</p><blockquote><p>base: release/1</p></blockquote>",
+    "<blockquote><blockquote><p>a</p></blockquote><p>base: release/1</p></blockquote>",
+    "<p>@bot</p><pre><code>base: release/1\n</code></pre>",
+    "<p>@bot <code>base: release/1</code></p>",
+    "<blockquote><p>base: release/1",
+    "@bot\n> base: release/1",
+    "@bot\n```\nbase: release/1\n```",
+    "@bot\n    base: release/1",
+  ]) {
+    const queued = delivered(text);
+    // The flattened text still shows the line; it is never read for targeting.
+    assert.match(queued.content, /base: release\/1/, text);
+    assert.equal(queued.bases, undefined, text);
+    assert.equal(needsRepositoryJob(queued, options), false, text);
+    assert.equal(await prepareRepositoryJob(queued, options), undefined);
+  }
+  const titled = delivered("<p>@bot go</p>", "x\nbase: release/1");
+  assert.equal(titled.bases, undefined);
+
+  const own = delivered(
+    "<p>@bot</p><blockquote><p>base: release/2</p></blockquote><p>base: release/1</p>",
+  );
+  assert.deepEqual(own.bases, ["release/1"]);
+  assert.equal(needsRepositoryJob(own, options), true);
+  assert.equal(await prepareRepositoryJob(own, options), undefined);
+  const stored = JSON.parse(
+    readFileSync(join(profile, "state", "repository-tasks.json"), "utf8"),
+  );
+  assert.deepEqual(stored.task.base, { branch: "release/1", actorId: "owner" });
 });

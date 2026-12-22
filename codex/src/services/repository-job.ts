@@ -16,7 +16,6 @@ import {
   isSafeBranch,
   JobRefusal,
   matchesBranch,
-  requestedBases,
 } from "../lib/index.ts";
 import {
   createRepositoryTasks,
@@ -83,7 +82,7 @@ export const needsRepositoryJob = (
     if (!request) return false;
     return (
       request.kind === "assignment" ||
-      requestedBases(event.content).length > 0 ||
+      Boolean(event.bases?.length) ||
       Boolean(createRepositoryTasks(options.profile).get(event.chatId).pull)
     );
   } catch {
@@ -92,8 +91,7 @@ export const needsRepositoryJob = (
   }
 };
 
-const singleBase = (content: string, patterns: string[]) => {
-  const bases = requestedBases(content);
+const singleBase = (bases: string[] = [], patterns: string[]) => {
   if (!bases.length) return;
   if (bases.length > 1)
     throw new JobRefusal("Name one target branch only. I did not start.");
@@ -118,7 +116,7 @@ export const prepareRepositoryJob = async (
   let pull: RepositoryPull | undefined;
   let base = DEFAULT_BASE;
   if (kind === "mention") {
-    const requested = singleBase(event.content, config.baseBranches);
+    const requested = singleBase(event.bases, config.baseBranches);
     pull = record.pull;
     if (!pull) {
       if (requested)

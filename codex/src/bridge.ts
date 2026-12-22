@@ -1,6 +1,5 @@
-import { peerOfChat } from "../../claude-code/src/lib/agentChat.mjs";
 
-import { appServerArgs } from "./lib/index.ts";
+import { appServerArgs, queuedEvent } from "./lib/index.ts";
 import { mkdirSync, realpathSync, watchFile, unwatchFile } from "node:fs";
 import { resolve } from "node:path";
 import { SELF_RETRY_MS } from "../../openclaw/src/constants/onepm.mjs";
@@ -36,7 +35,11 @@ import {
   TASK_LIMIT_REFRESH_MS,
   REPORT_RECOVERY_MS,
 } from "./constants/index.ts";
-import type { Delivery, EventIdentity } from "./types/index.ts";
+import type {
+  Delivery,
+  DeliveryDetails,
+  EventIdentity,
+} from "./types/index.ts";
 
 let terminal: Awaited<ReturnType<typeof openTerminal>> | undefined;
 const log = (message = "") => {
@@ -143,23 +146,13 @@ const feed = createEventFeed({
   self,
   log,
   admits: () => !stopped,
-  deliver: ({ content, meta }: Delivery, event: EventIdentity) => {
-    if (meta.chat_id)
-      inbox.enqueue({
-        sequence: event.sequence,
-        sender: {
-          actorId: event.actorId,
-          actorKind: event.actorKind,
-          actorSource: event.actorSource,
-          kind: event.kind,
-          via: event.via,
-        },
-        chatId: meta.chat_id,
-        taskKey: meta.task_key,
-        content: peerOfChat(meta.chat_id)
-          ? content
-          : `OnePM taskId: ${meta.chat_id}\n${content}`,
-      });
+  deliver: (
+    delivery: Delivery,
+    event: EventIdentity,
+    details?: DeliveryDetails,
+  ) => {
+    const queued = queuedEvent(delivery, event, details);
+    if (queued) inbox.enqueue(queued);
     scheduler.wake();
   },
 });
