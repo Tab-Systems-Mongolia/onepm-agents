@@ -170,14 +170,17 @@ effects cache off, install scripts never write build output into it. Only
 packages already in the store install; run `pnpm install` yourself, outside the
 bridge, when the lockfile gains new ones.
 
-**Git on the worker's files.** The worker controls every file in the checkout.
-Repositories with submodules are refused. Before Git reads the worker's files,
-the bridge moves the checkout into state/ (state/git-*-tree), where no sandbox
-process can write, and refuses a job whose checkout holds a `.git` file or
-folder below its root, so Git can't enter a nested repository and run commands
-its config names. After setup it moves the checkout back for the worker; for
-publishing it stays there. Git runs with submodules ignored and fsmonitor and
-hooks off, and changes to submodule entries are never published.
+**Git on the worker's files.** The worker controls every file in the checkout,
+so host Git never reads that folder. Repositories with submodules are refused.
+After setup, and to publish, the bridge copies the checkout into a fresh
+state/tree-* folder that no sandbox can reach, and Git, with the bridge's own
+metadata, reads only the copy. The copy follows nothing: the folder must still
+be the one created for the job, links are copied as links and only when they
+stay inside it, and a `.git` entry, a hard link, a device, socket or pipe
+refuses the job. `node_modules` folders without tracked files aren't copied,
+so installed dependencies are never published. Git runs with submodules
+ignored and fsmonitor and hooks off, and changes to submodule entries are never
+published.
 
 **Worker environment.** Workers and setup inherit only `WORKER_ENV` (PATH,
 HOME, locale and a few toolchain variables), and can't read the common
@@ -188,4 +191,4 @@ The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment
 files are blocked. This is not a secret scanner. Only use trusted projects
 and isolated accounts without unrelated secrets. Check retained jobs/ and
-state/git-* directories after failures and remove them after review.
+state/git-* and state/tree-* directories after failures and remove them after review.

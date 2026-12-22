@@ -2,6 +2,7 @@ import {
   BASE_LINE,
   BOT_BRANCH_PREFIX,
   FIRST_PARAGRAPH,
+  LEFTOVER_MENTION,
   LINE_BREAK,
   MAX_REF_LENGTH,
   MENTION_ELEMENT,
@@ -47,6 +48,8 @@ export const requestedBases = (comment: string | null | undefined) => {
     ? FIRST_PARAGRAPH.exec(text)?.[1].trim()
     : text;
   const first = paragraph?.split(LINE_BREAK)[0] ?? "";
+  // A mention the replacement couldn't read: no base at all.
+  if (LEFTOVER_MENTION.test(text)) return [];
   const name = BASE_LINE.exec(first)?.[1];
   return name ? [name] : [];
 };

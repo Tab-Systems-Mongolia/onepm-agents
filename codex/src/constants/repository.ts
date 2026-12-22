@@ -23,11 +23,19 @@ export const GITLINK_MODE = "160000";
 // Mentions become this fixed text before a base line is read, so a label
 // can't add a line of its own.
 export const MENTION_PLACEHOLDER = "@mention";
+// Opening tags may hold `>` inside quoted attribute values.
 export const MENTION_ELEMENT =
-  /<kaneo-mention\b[^>]*>[\s\S]*?<\/kaneo-mention\s*>/gi;
-export const FIRST_PARAGRAPH = /^<p\b[^>]*>([\s\S]*?)<\/p\s*>/i;
+  /<kaneo-mention\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/kaneo-mention\s*>/gi;
+export const LEFTOVER_MENTION = /kaneo-mention/i;
+export const FIRST_PARAGRAPH =
+  /^<p\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/p\s*>/i;
 export const LINE_BREAK = /<br\s*\/?>|\r?\n/i;
 // The whole line: mentions, then the base. No markup, entities or spaces.
 export const BASE_LINE = /^(?:@mention\s+)*base:\s*([^\s<>&]+)\s*$/;
 // Branches the bridge creates and pushes to. Never a target.
 export const BOT_BRANCH_PREFIX = "onepm/";
+export const COPY_CHUNK_BYTES = 1 << 20;
+export const EXECUTABLE_BIT = 0o100;
+// Not copied for host Git unless Git tracks files inside: installed
+// dependencies are never published.
+export const UNCOPIED_DIRECTORY = "node_modules";

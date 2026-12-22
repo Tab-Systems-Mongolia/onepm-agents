@@ -7,6 +7,8 @@ import {
   rmSync,
   readFileSync,
   existsSync,
+  linkSync,
+  symlinkSync,
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -466,7 +468,7 @@ test("setup refuses a nested repository and never runs its commands on the host"
   assert.equal(existsSync(marker), false);
 });
 
-test("setup hands the checkout back to the worker after Git reads it sealed", async (t) => {
+test("setup's Git check reads a copy in the state tree and leaves the checkout", async (t) => {
   const { world, send } = fixture(t, { setup: [["ok"]] });
   const trees: string[] = [];
   world.beforeGit = (args) => {
@@ -479,7 +481,8 @@ test("setup hands the checkout back to the worker after Git reads it sealed", as
     exitCode: command[0] === "/bin/cat" && command[1] !== "/dev/null" ? 1 : 0,
   }));
   assert.equal(trees.length, 1);
-  assert.ok(trees[0].includes(join("state", "git-")), trees[0]);
+  assert.ok(trees[0].includes(join("state", "tree-")), trees[0]);
+  assert.equal(existsSync(trees[0]), false);
   assert.ok(existsSync(join(job.cwd, "file")));
 });
 
@@ -526,7 +529,7 @@ test("a write to the job folder after the check never reaches host Git", async (
   assert.equal(existsSync(marker), false);
 });
 
-test("a repository that still appears inside the sealed tree is never published", async (t) => {
+test("a repository that still appears inside the copy is never published", async (t) => {
   const { profile, git, world, send } = fixture(t);
   const job = await send("assignment").job;
   assert.ok(job);
@@ -582,6 +585,10 @@ test("base lines in quotes, code or the task title don't choose the target branc
     // A mention label can't add a line.
     '<p><kaneo-mention id="x" label="x\nbase: release/1">@x</kaneo-mention></p>',
     '<p><kaneo-mention id="x" label="x\nbase: release/1">@x</kaneo-mention> thanks</p>',
+    // A `>` inside a quoted attribute can't end the mention early.
+    '<p><kaneo-mention id="a" data-x="> </kaneo-mention> base: release/1<br>">@x</kaneo-mention></p>',
+    // A mention the replacement can't read cancels any base.
+    '<p><kaneo-mention id="a>base: release/1</p>',
     // Not the first line.
     "<p>@bot hi</p><p>base: release/1</p>",
     "<p>@bot hi<br>base: release/1</p>",
@@ -620,4 +627,45 @@ test("a requested base must be a valid, existing branch the bridge doesn't push 
   );
   assert.equal(await send("mention", "base: release/9").job, undefined);
   await assert.rejects(send("assignment").job, /doesn't exist/);
+});
+
+test("the copy refuses a replaced job folder, escaping links, hard links and special files", async (t) => {
+  const { profile, remote, git, world, send } = fixture(t);
+  const marker = join(profile, "host-command-ran");
+  const refused = async (plant: (cwd: string) => void, reason: RegExp) => {
+    const job = await send("assignment").job;
+    assert.ok(job);
+    writeFileSync(join(job.cwd, "file"), "changed");
+    plant(job.cwd);
+    await assert.rejects(job.publish(() => true), reason);
+  };
+  // The folder itself swapped for a link to a tree with its own .git.
+  await refused((cwd) => {
+    const elsewhere = join(profile, "elsewhere-" + Math.random());
+    mkdirSync(elsewhere);
+    plantRepository(elsewhere, marker, git);
+    rmSync(cwd, { recursive: true, force: true });
+    symlinkSync(elsewhere, cwd);
+  }, /been replaced/);
+  await refused((cwd) => symlinkSync("/etc/hosts", join(cwd, "leak")), /leaves the checkout/);
+  await refused((cwd) => {
+    mkdirSync(join(cwd, "deep"));
+    symlinkSync("../../..", join(cwd, "deep", "up"));
+  }, /leaves the checkout/);
+  await refused((cwd) => linkSync(join(cwd, "file"), join(cwd, "twin")), /hard-linked/);
+  await refused(
+    (cwd) => execFileSync("mkfifo", [join(cwd, "pipe")]),
+    /device, socket or pipe/,
+  );
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(world.pushes, []);
+
+  // A link that stays inside is published as a link, never followed.
+  const job = await send("assignment").job;
+  assert.ok(job);
+  writeFileSync(join(job.cwd, "file"), "changed");
+  symlinkSync("file", join(job.cwd, "alias"));
+  await job.publish(() => true);
+  const branch = world.created[0][world.created[0].indexOf("--head") + 1];
+  assert.match(git(remote, "ls-tree", branch, "alias"), /^120000 /);
 });

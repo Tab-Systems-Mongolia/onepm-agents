@@ -28,3 +28,4 @@ export type RepositoryJob = {
   setup?: (exec: Exec) => Promise<void>;
   publish: (allowed: () => boolean) => Promise<string>;
 };
+export type FileIdentity = { dev: number; ino: number };

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import {
   BOT_BRANCH_PREFIX,
@@ -11,6 +11,7 @@ import {
   PROTECTED_FILES,
   SAFE_GIT_CONFIG,
   SETUP_TIMEOUT_MS,
+  UNCOPIED_DIRECTORY,
 } from "../constants/index.ts";
 import {
   findNestedGit,
@@ -18,6 +19,7 @@ import {
   isSafeBranch,
   JobRefusal,
   matchesBranch,
+  snapshotCheckout,
 } from "../lib/index.ts";
 import {
   createRepositoryTasks,
@@ -38,7 +40,10 @@ const command = async (program: string, args: string[], cwd: string) =>
       cwd,
       timeout: COMMAND_TIMEOUT_MS,
       env: {
-        ...process.env,
+        // No inherited GIT_DIR, GIT_CONFIG_* or similar redirects Git.
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)),
+        ),
         GIT_TERMINAL_PROMPT: "0",
         GH_PROMPT_DISABLED: "1",
       },
@@ -201,14 +206,15 @@ export const prepareRepositoryJob = async (
   if (pull) await checkOpen(pull);
 
   const cwd = await mkdtemp(join(root, "task-" + number + "-"));
-  // Host Git reads the worker's files only here, in the denied state tree,
-  // where no sandbox process left running can still change them.
-  const sealed = metadata + "-tree";
-  let tree = cwd;
+  // A worker could swap its folder for a link: snapshots check it is still
+  // this directory.
+  const { dev, ino } = await lstat(cwd);
   const remote = "https://github.com/" + repo + ".git";
   const branch =
-    pull?.branch ?? BOT_BRANCH_PREFIX + "task-" + number + "-" + metadata.slice(-6);
-  const git = (...args: string[]) =>
+    pull?.branch ??
+    BOT_BRANCH_PREFIX + "task-" + number + "-" + metadata.slice(-6);
+  // Always the bridge's own metadata; the work tree is named on each call.
+  const gitIn = (tree: string, ...args: string[]) =>
     run(
       "git",
       [
@@ -219,6 +225,8 @@ export const prepareRepositoryJob = async (
       ],
       metadata,
     );
+  // Only before the worker has started: init, fetch and checkout.
+  const git = (...args: string[]) => gitIn(cwd, ...args);
   await git("init", "--quiet");
   if (
     !pull &&
@@ -247,23 +255,46 @@ export const prepareRepositoryJob = async (
       ? event.taskKey
       : "Task " + number;
 
-  // Moves the checkout out of the worker's reach, then refuses a nested
-  // repository before any Git command reads the files.
-  const seal = async (outcome: string) => {
-    if (tree !== sealed) {
-      await rename(cwd, sealed);
-      tree = sealed;
-    }
-    if (await findNestedGit(sealed))
-      throw new JobRefusal(
-        `The checkout contains a nested Git repository (a .git file or folder below its root), so I left it alone. ${outcome}`,
+  // Host Git never reads the worker's folder. It reads a copy in the state
+  // tree, which no sandbox can reach, so nothing can change it any more.
+  const snapshot = async (outcome: string) => {
+    const tree = await mkdtemp(join(profile, "state", "tree-"));
+    const trackedDirectories = new Set(
+      (await gitIn(tree, "ls-files", "--cached", "-z"))
+        .split("\0")
+        .flatMap((path) =>
+          path
+            .split("/")
+            .slice(0, -1)
+            .map((_, index, parts) => parts.slice(0, index + 1).join("/")),
+        ),
+    );
+    try {
+      snapshotCheckout(
+        cwd,
+        { dev, ino },
+        tree,
+        (path) =>
+          basename(path) === UNCOPIED_DIRECTORY &&
+          !trackedDirectories.has(path),
       );
+      if (await findNestedGit(tree))
+        throw new JobRefusal("The checkout has a nested Git repository.");
+    } catch (error) {
+      if (error instanceof JobRefusal)
+        throw new JobRefusal(error.message + " " + outcome);
+      throw error;
+    }
+    const [gitDir, workTree] = (
+      await gitIn(tree, "rev-parse", "--absolute-git-dir", "--show-toplevel")
+    ).split("\n");
+    if (
+      gitDir !== (await realpath(metadata)) ||
+      workTree !== (await realpath(tree))
+    )
+      throw new Error("Git is not using the bridge's own repository");
+    return tree;
   };
-  const unseal = async () => {
-    await rename(sealed, cwd);
-    tree = cwd;
-  };
-
   const setup = async (exec: Exec) => {
     // Fail closed: these commands run repository code, so first prove that
     // the sandbox works and hides the bridge's own state.
@@ -283,13 +314,17 @@ export const prepareRepositoryJob = async (
           `Workspace setup step ${index + 1} failed with exit code ${exitCode}. I did not start.`,
         );
     }
-    await seal("I did not start.");
-    if (await git("status", "--porcelain", "--ignore-submodules=all"))
-      throw new JobRefusal(
-        "Workspace setup changed files that Git tracks or doesn't ignore. I did not start.",
-      );
-    // The worker needs it back; Git has finished reading it.
-    await unseal();
+    // Setup's processes have ended: command/exec ends each one's whole
+    // process tree when it returns.
+    const tree = await snapshot("I did not start.");
+    try {
+      if (await gitIn(tree, "status", "--porcelain", "--ignore-submodules=all"))
+        throw new JobRefusal(
+          "Workspace setup changed files that Git tracks or doesn't ignore. I did not start.",
+        );
+    } finally {
+      await rm(tree, { recursive: true, force: true });
+    }
   };
 
   const publish = async (allowed: () => boolean) => {
@@ -305,8 +340,8 @@ export const prepareRepositoryJob = async (
       if (pull) await checkOpen(pull);
     };
     await check();
-    // Stays sealed: whatever happens next, the worker is done with it.
-    await seal("I did not publish it.");
+    const tree = await snapshot("I did not publish it.");
+    const git = (...args: string[]) => gitIn(tree, ...args);
     await git("add", "-A");
     const raw = await git(
       "diff",
