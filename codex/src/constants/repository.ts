@@ -20,10 +20,14 @@ export const SAFE_GIT_CONFIG = [
   "push.recurseSubmodules=no",
 ];
 export const GITLINK_MODE = "160000";
-// An innermost quote or code element: one that holds no element of its kind.
-export const QUOTED_ELEMENT =
-  /<(blockquote|pre|code)\b[^>]*>(?:(?!<\1\b)[\s\S])*?<\/\1\s*>/gi;
-export const QUOTED_OPENING = /<(blockquote|pre|code)\b/i;
-export const MARKDOWN_FENCE = /^ {0,3}(```|~~~)/;
-// Indented four spaces or quoted with `>`, a Markdown line is not a request.
-export const BASE_LINE = /^ {0,3}base:\s*(.*?)\s*$/;
+// Mentions become this fixed text before a base line is read, so a label
+// can't add a line of its own.
+export const MENTION_PLACEHOLDER = "@mention";
+export const MENTION_ELEMENT =
+  /<kaneo-mention\b[^>]*>[\s\S]*?<\/kaneo-mention\s*>/gi;
+export const FIRST_PARAGRAPH = /^<p\b[^>]*>([\s\S]*?)<\/p\s*>/i;
+export const LINE_BREAK = /<br\s*\/?>|\r?\n/i;
+// The whole line: mentions, then the base. No markup, entities or spaces.
+export const BASE_LINE = /^(?:@mention\s+)*base:\s*([^\s<>&]+)\s*$/;
+// Branches the bridge creates and pushes to. Never a target.
+export const BOT_BRANCH_PREFIX = "onepm/";

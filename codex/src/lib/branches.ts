@@ -1,11 +1,12 @@
 import {
   BASE_LINE,
-  MARKDOWN_FENCE,
+  BOT_BRANCH_PREFIX,
+  FIRST_PARAGRAPH,
+  LINE_BREAK,
   MAX_REF_LENGTH,
-  QUOTED_ELEMENT,
-  QUOTED_OPENING,
+  MENTION_ELEMENT,
+  MENTION_PLACEHOLDER,
 } from "../constants/index.ts";
-import { readableText } from "../../../claude-code/src/lib/eventMessage.mjs";
 
 // Stricter than git: the name is also a command argument and part of a refspec.
 export const isSafeBranch = (name: string) =>
@@ -33,26 +34,22 @@ export const matchesBranch = (name: string, patterns: string[]) =>
     ).test(name),
   );
 
-// Reads `base:` lines from the comment as its author sent it (HTML or
-// Markdown), before it is flattened into the event text. Quoted and code
-// blocks hold words the author repeated, not their own request, so they
-// never count.
+// A target branch counts only as the very first line of the comment's own
+// text, read from the comment as its author sent it: the first line of a
+// leading paragraph in HTML, or the first line of plain text or Markdown.
+// Anywhere else (quotes, code, later lines, the task title) it is ignored, so
+// no difference between parsers can matter.
 export const requestedBases = (comment: string | null | undefined) => {
-  let html = comment ?? "";
-  for (let previous = ""; previous !== html; ) {
-    previous = html;
-    html = html.replace(QUOTED_ELEMENT, "");
-  }
-  const unclosed = QUOTED_OPENING.exec(html);
-  if (unclosed) html = html.slice(0, unclosed.index);
-  const text: string = readableText(html);
-  let fenced = false;
-  return text
-    .split("\n")
-    .filter((line) => {
-      if (MARKDOWN_FENCE.test(line)) fenced = !fenced;
-      else if (!fenced) return true;
-      return false;
-    })
-    .flatMap((line) => BASE_LINE.exec(line)?.[1] ?? []);
+  const text = (comment ?? "")
+    .replace(MENTION_ELEMENT, MENTION_PLACEHOLDER)
+    .replace(/^\s+/, "");
+  const paragraph = text.startsWith("<")
+    ? FIRST_PARAGRAPH.exec(text)?.[1].trim()
+    : text;
+  const first = paragraph?.split(LINE_BREAK)[0] ?? "";
+  const name = BASE_LINE.exec(first)?.[1];
+  return name ? [name] : [];
 };
+
+export const isBotBranch = (name: string) =>
+  name.toLowerCase().startsWith(BOT_BRANCH_PREFIX);

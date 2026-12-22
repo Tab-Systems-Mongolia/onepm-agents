@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+  BOT_BRANCH_PREFIX,
   COMMAND_TIMEOUT_MS,
   DEFAULT_BASE,
   GITLINK_MODE,
@@ -13,6 +14,7 @@ import {
 } from "../constants/index.ts";
 import {
   findNestedGit,
+  isBotBranch,
   isSafeBranch,
   JobRefusal,
   matchesBranch,
@@ -91,11 +93,15 @@ export const needsRepositoryJob = (
   }
 };
 
+// Owner patterns, and never a branch the bridge itself pushes to.
+const allowedBase = (name: string, patterns: string[]) =>
+  !isBotBranch(name) && matchesBranch(name, patterns);
+
 const singleBase = (bases: string[] = [], patterns: string[]) => {
   if (!bases.length) return;
   if (bases.length > 1)
     throw new JobRefusal("Name one target branch only. I did not start.");
-  if (!matchesBranch(bases[0], patterns))
+  if (!allowedBase(bases[0], patterns))
     throw new JobRefusal(
       "That target branch isn't allowed by baseBranches in this agent's repository.json. I did not start.",
     );
@@ -139,7 +145,7 @@ export const prepareRepositoryJob = async (
         );
       base = record.base.branch;
     }
-    if (!matchesBranch(base, config.baseBranches))
+    if (!allowedBase(base, config.baseBranches))
       throw new JobRefusal(
         `The target branch ${base} isn't allowed by baseBranches in this agent's repository.json. Mention me with an allowed base line, then assign the task again.`,
       );
@@ -195,21 +201,32 @@ export const prepareRepositoryJob = async (
   if (pull) await checkOpen(pull);
 
   const cwd = await mkdtemp(join(root, "task-" + number + "-"));
+  // Host Git reads the worker's files only here, in the denied state tree,
+  // where no sandbox process left running can still change them.
+  const sealed = metadata + "-tree";
+  let tree = cwd;
   const remote = "https://github.com/" + repo + ".git";
   const branch =
-    pull?.branch ?? "onepm/task-" + number + "-" + metadata.slice(-6);
+    pull?.branch ?? BOT_BRANCH_PREFIX + "task-" + number + "-" + metadata.slice(-6);
   const git = (...args: string[]) =>
     run(
       "git",
       [
         ...SAFE_GIT_CONFIG.flatMap((setting) => ["-c", setting]),
         "--git-dir=" + metadata,
-        "--work-tree=" + cwd,
+        "--work-tree=" + tree,
         ...args,
       ],
       metadata,
     );
   await git("init", "--quiet");
+  if (
+    !pull &&
+    !(await git("ls-remote", "--heads", remote, "refs/heads/" + base))
+  )
+    throw new JobRefusal(
+      `The target branch ${base} doesn't exist in ${repo}. I did not start.`,
+    );
   await git(
     "fetch",
     "--depth=1",
@@ -217,17 +234,34 @@ export const prepareRepositoryJob = async (
     "refs/heads/" + (pull?.branch ?? base),
   );
   await git("checkout", "--detach", "FETCH_HEAD");
+  if (
+    (await git("ls-files", "-s", "-z"))
+      .split("\0")
+      .some((entry) => entry.startsWith(GITLINK_MODE + " "))
+  )
+    throw new JobRefusal(
+      "This repository uses Git submodules, which I don't work on. I did not start.",
+    );
   const title =
     event.taskKey && /^[A-Za-z0-9_]+-\d+$/.test(event.taskKey)
       ? event.taskKey
       : "Task " + number;
 
-  // Checked before any Git command reads files the worker could have written.
-  const refuseNestedGit = async (outcome: string) => {
-    if (await findNestedGit(cwd))
+  // Moves the checkout out of the worker's reach, then refuses a nested
+  // repository before any Git command reads the files.
+  const seal = async (outcome: string) => {
+    if (tree !== sealed) {
+      await rename(cwd, sealed);
+      tree = sealed;
+    }
+    if (await findNestedGit(sealed))
       throw new JobRefusal(
         `The checkout contains a nested Git repository (a .git file or folder below its root), so I left it alone. ${outcome}`,
       );
+  };
+  const unseal = async () => {
+    await rename(sealed, cwd);
+    tree = cwd;
   };
 
   const setup = async (exec: Exec) => {
@@ -249,11 +283,13 @@ export const prepareRepositoryJob = async (
           `Workspace setup step ${index + 1} failed with exit code ${exitCode}. I did not start.`,
         );
     }
-    await refuseNestedGit("I did not start.");
+    await seal("I did not start.");
     if (await git("status", "--porcelain", "--ignore-submodules=all"))
       throw new JobRefusal(
         "Workspace setup changed files that Git tracks or doesn't ignore. I did not start.",
       );
+    // The worker needs it back; Git has finished reading it.
+    await unseal();
   };
 
   const publish = async (allowed: () => boolean) => {
@@ -261,7 +297,7 @@ export const prepareRepositoryJob = async (
       const current = trustedRequest(event, { profile, projectId })?.config;
       if (
         current?.repository !== repo ||
-        (!pull && !matchesBranch(base, current.baseBranches)) ||
+        (!pull && !allowedBase(base, current.baseBranches)) ||
         (await assigned()) !== number ||
         !allowed()
       )
@@ -269,7 +305,8 @@ export const prepareRepositoryJob = async (
       if (pull) await checkOpen(pull);
     };
     await check();
-    await refuseNestedGit("I did not publish it.");
+    // Stays sealed: whatever happens next, the worker is done with it.
+    await seal("I did not publish it.");
     await git("add", "-A");
     const raw = await git(
       "diff",

@@ -128,15 +128,17 @@ still be open. Pushes are never forced, so it can't rebase, and a push fails if
 the branch moved while the worker was busy. Branch names in comments are ignored.
 
 **Target branch.** The default is `main`. To use another, a listed assigner
-first mentions the agent in a comment with this on a line of its own, and then
-assigns the task:
+first mentions the agent in a comment whose very first line is the mention and
+the base, and nothing else, and then assigns the task:
 
 ```text
-base: feat/ABC-12-parent
+@agent base: feat/ABC-12-parent
 ```
 
-The name must match `baseBranches`, where `*` stands for any characters except
-`/`. Without that key only `main` is allowed. The latest accepted line stays in
+A `base:` anywhere else (a later line, a quote, code, the task title) is
+ignored. The name must match `baseBranches`, where `*` stands for any characters
+except `/`, must exist in the repository, and can't be an `onepm/` branch the
+bridge pushes to. Without that key only `main` is allowed. The latest accepted line stays in
 force for the task. It has to be a mention: OnePM authenticates who sent an
 event, while its comment list doesn't show when a comment was imported under
 someone's account. The target of an open PR can't be changed this way.
@@ -169,10 +171,18 @@ packages already in the store install; run `pnpm install` yourself, outside the
 bridge, when the lockfile gains new ones.
 
 **Git on the worker's files.** The worker controls every file in the checkout.
-Before any Git command reads it, the bridge refuses a job whose checkout holds a
-`.git` file or folder below its root, so Git can't enter a nested repository and
-run commands its config names. Git runs with submodules ignored and fsmonitor
-and hooks off, and changes to submodule entries are never published.
+Repositories with submodules are refused. Before Git reads the worker's files,
+the bridge moves the checkout into state/ (state/git-*-tree), where no sandbox
+process can write, and refuses a job whose checkout holds a `.git` file or
+folder below its root, so Git can't enter a nested repository and run commands
+its config names. After setup it moves the checkout back for the worker; for
+publishing it stays there. Git runs with submodules ignored and fsmonitor and
+hooks off, and changes to submodule entries are never published.
+
+**Worker environment.** Workers and setup inherit only `WORKER_ENV` (PATH,
+HOME, locale and a few toolchain variables), and can't read the common
+credential stores in `HIDDEN_HOME_PATHS` (cloud, registry, Git and other agent
+runtimes' files).
 
 The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment

@@ -161,6 +161,8 @@ const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
     head: undefined as string | undefined,
     created: [] as string[][],
     pushes: [] as string[][],
+    // Called before each host Git command, with its arguments.
+    beforeGit: (_args: string[]) => {},
   };
   const options = {
     profile,
@@ -184,6 +186,7 @@ const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
         world.created.push(args);
         return "https://github.com/example/app/pull/7";
       }
+      world.beforeGit(args);
       if (args.includes("push")) world.pushes.push(args);
       return git(
         cwd,
@@ -308,7 +311,10 @@ test("the target branch comes from an allowed assigner's mention", async (t) => 
   const plain = await send("assignment").job;
   assert.equal(readFileSync(join(plain!.cwd, "file"), "utf8"), "original");
 
-  const named = send("mention", "@bot\nbase: feat/ONEPM-1-x\nthanks");
+  const named = send(
+    "mention",
+    '<p><kaneo-mention id="a" label="bot">@bot</kaneo-mention> base: feat/ONEPM-1-x</p><p>thanks</p>',
+  );
   assert.equal(named.needs, true);
   assert.equal(await named.job, undefined);
   const job = await change("assignment", "stacked");
@@ -331,12 +337,10 @@ test("disallowed and malicious target branches are refused", async (t) => {
     "main",
     "release/1",
     "feat/a/b",
-    "",
     "--upload-pack=touch",
     "feat/../main",
     "feat/x:refs/heads/main",
     "+feat/x",
-    "feat/x y",
     "feat/x;id",
     "feat/$(id)",
     "feat/x.lock",
@@ -352,10 +356,10 @@ test("disallowed and malicious target branches are refused", async (t) => {
       /isn't allowed/,
       name,
     );
-  await assert.rejects(
-    send("mention", "base: feat/a\nbase: feat/b").job,
-    /one target branch/,
-  );
+  // Not a single name: no base is read at all.
+  for (const line of ["base: ", "base: feat/x y", "base: feat/x&amp;y"])
+    assert.deepEqual(requestedBases(line), [], line);
+  assert.deepEqual(requestedBases("base: feat/a\nbase: feat/b"), ["feat/a"]);
   // main isn't in baseBranches, so an assignment without a base can't start.
   await assert.rejects(send("assignment").job, /isn't allowed/);
   for (const baseBranches of [[], "main", ["--x"], ["../*"], [1]]) {
@@ -433,9 +437,8 @@ const plantRepository = (
   assert.equal(existsSync(marker), false);
 };
 
-test("setup refuses a nested repository and never runs its commands on the host", async (t) => {
-  const { profile, remote, git, send } = fixture(t, { setup: [["plant"]] });
-  // The base already records a submodule, as a gitlink, at sub.
+test("a repository with submodules is refused before any work", async (t) => {
+  const { remote, git, world, send } = fixture(t);
   git(
     remote,
     "update-index",
@@ -444,6 +447,12 @@ test("setup refuses a nested repository and never runs its commands on the host"
     "160000,1111111111111111111111111111111111111111,sub",
   );
   git(remote, "commit", "-qm", "submodule");
+  await assert.rejects(send("assignment").job, /submodules/);
+  assert.deepEqual(world.pushes, []);
+});
+
+test("setup refuses a nested repository and never runs its commands on the host", async (t) => {
+  const { profile, git, send } = fixture(t, { setup: [["plant"]] });
   const marker = join(profile, "host-command-ran");
   const exec: Exec = async (command, cwd) => {
     if (command[0] === "/bin/cat")
@@ -455,6 +464,23 @@ test("setup refuses a nested repository and never runs its commands on the host"
   assert.ok(job?.setup);
   await assert.rejects(job.setup(exec), /nested Git repository/);
   assert.equal(existsSync(marker), false);
+});
+
+test("setup hands the checkout back to the worker after Git reads it sealed", async (t) => {
+  const { world, send } = fixture(t, { setup: [["ok"]] });
+  const trees: string[] = [];
+  world.beforeGit = (args) => {
+    const tree = args.find((arg) => arg.startsWith("--work-tree="));
+    if (args.includes("status") && tree) trees.push(tree.slice(12));
+  };
+  const job = await send("assignment").job;
+  assert.ok(job?.setup);
+  await job.setup(async (command) => ({
+    exitCode: command[0] === "/bin/cat" && command[1] !== "/dev/null" ? 1 : 0,
+  }));
+  assert.equal(trees.length, 1);
+  assert.ok(trees[0].includes(join("state", "git-")), trees[0]);
+  assert.ok(existsSync(join(job.cwd, "file")));
 });
 
 test("publish refuses nested repositories and gitlinks, and pushes nothing", async (t) => {
@@ -478,20 +504,38 @@ test("publish refuses nested repositories and gitlinks, and pushes nothing", asy
   assert.deepEqual(world.created, []);
 });
 
-test("publish refuses changes to a submodule entry", async (t) => {
-  const { remote, git, world, send } = fixture(t);
-  git(
-    remote,
-    "update-index",
-    "--add",
-    "--cacheinfo",
-    "160000,1111111111111111111111111111111111111111,sub",
-  );
-  git(remote, "commit", "-qm", "submodule");
+// A sandbox process the worker left running writes after the bridge checked.
+test("a write to the job folder after the check never reaches host Git", async (t) => {
+  const { profile, remote, git, world, send } = fixture(t);
+  const marker = join(profile, "host-command-ran");
   const job = await send("assignment").job;
   assert.ok(job);
   writeFileSync(join(job.cwd, "file"), "changed");
-  rmSync(join(job.cwd, "sub"), { recursive: true, force: true });
+  let planted = false;
+  world.beforeGit = (args) => {
+    if (planted || !args.includes("add")) return;
+    planted = true;
+    plantRepository(join(job.cwd, "late"), marker, git);
+  };
+  assert.equal(
+    await job.publish(() => true),
+    "https://github.com/example/app/pull/7",
+  );
+  const branch = world.created[0][world.created[0].indexOf("--head") + 1];
+  assert.equal(git(remote, "ls-tree", "-r", "--name-only", branch), ".gitignore\nfile");
+  assert.equal(existsSync(marker), false);
+});
+
+test("a repository that still appears inside the sealed tree is never published", async (t) => {
+  const { profile, git, world, send } = fixture(t);
+  const job = await send("assignment").job;
+  assert.ok(job);
+  writeFileSync(join(job.cwd, "file"), "changed");
+  world.beforeGit = (args) => {
+    const tree = args.find((arg) => arg.startsWith("--work-tree="));
+    if (args.includes("add") && tree)
+      plantRepository(join(tree.slice(12), "late"), join(profile, "m"), git);
+  };
   await assert.rejects(job.publish(() => true), /submodule/);
   assert.deepEqual(world.pushes, []);
 });
@@ -522,13 +566,27 @@ test("base lines in quotes, code or the task title don't choose the target branc
   };
   for (const text of [
     "<p>@bot see below</p><blockquote><p>base: release/1</p></blockquote>",
+    "<blockquote><p>base: release/1</p></blockquote><p>@bot</p>",
     "<blockquote><blockquote><p>a</p></blockquote><p>base: release/1</p></blockquote>",
     "<p>@bot</p><pre><code>base: release/1\n</code></pre>",
+    "<pre><code>base: release/1</code></pre>",
+    "<p><code>base: release/1</code></p>",
     "<p>@bot <code>base: release/1</code></p>",
     "<blockquote><p>base: release/1",
-    "@bot\n> base: release/1",
-    "@bot\n```\nbase: release/1\n```",
-    "@bot\n    base: release/1",
+    // Quoted, with lazy continuation, and fenced, with longer or mixed fences.
+    "> quoted\nbase: release/1",
+    "> base: release/1",
+    "````\nbase: release/1\n```\n````",
+    "~~~js\nbase: release/1\n~~~",
+    "```\n```js\nbase: release/1",
+    // A mention label can't add a line.
+    '<p><kaneo-mention id="x" label="x\nbase: release/1">@x</kaneo-mention></p>',
+    '<p><kaneo-mention id="x" label="x\nbase: release/1">@x</kaneo-mention> thanks</p>',
+    // Not the first line.
+    "<p>@bot hi</p><p>base: release/1</p>",
+    "<p>@bot hi<br>base: release/1</p>",
+    "hi\nbase: release/1",
+    "\n\nhi\n\nbase: release/1",
   ]) {
     const queued = delivered(text);
     // The flattened text still shows the line; it is never read for targeting.
@@ -541,7 +599,7 @@ test("base lines in quotes, code or the task title don't choose the target branc
   assert.equal(titled.bases, undefined);
 
   const own = delivered(
-    "<p>@bot</p><blockquote><p>base: release/2</p></blockquote><p>base: release/1</p>",
+    '<p><kaneo-mention id="a" label="bot">@bot</kaneo-mention> base: release/1<br>thanks</p><blockquote><p>base: release/2</p></blockquote>',
   );
   assert.deepEqual(own.bases, ["release/1"]);
   assert.equal(needsRepositoryJob(own, options), true);
@@ -550,4 +608,16 @@ test("base lines in quotes, code or the task title don't choose the target branc
     readFileSync(join(profile, "state", "repository-tasks.json"), "utf8"),
   );
   assert.deepEqual(stored.task.base, { branch: "release/1", actorId: "owner" });
+});
+
+test("a requested base must be a valid, existing branch the bridge doesn't push to", async (t) => {
+  const { send } = fixture(t, { baseBranches: ["main", "release/*", "onepm/*"] });
+  for (const name of ["release/../main", "-x", "refs/heads/main", "release/x;id"])
+    await assert.rejects(send("mention", "base: " + name).job, /isn't allowed/, name);
+  await assert.rejects(
+    send("mention", "base: onepm/task-5-abcdef").job,
+    /isn't allowed/,
+  );
+  assert.equal(await send("mention", "base: release/9").job, undefined);
+  await assert.rejects(send("assignment").job, /doesn't exist/);
 });
