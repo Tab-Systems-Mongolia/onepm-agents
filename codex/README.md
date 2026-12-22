@@ -88,29 +88,112 @@ and its default Codex login. Other files in the account may remain readable.
 A thread can run only when Codex reports the OnePM profile and workspace-write
 policy. Failed peer conversations end silently to avoid automatic reply loops.
 
-## Optional repository work on assignment
+## Optional repository work (code mode)
 
 Disabled by default. Use a dedicated service account with Git author identity,
 GitHub CLI access limited to the intended repository and HTTPS Git credentials
-(`gh auth setup-git`). Keep dependency caches available for offline tests.
-Create `state/repository.json` in the agent profile as its owner, mode 0600:
+(`gh auth setup-git`). Create `state/repository.json` in the agent profile as
+its owner, mode 0600, then restart the bridge:
 
 ```json
-{"projectId":"PROJECT_ID","repository":"OWNER/REPO","assigners":["TRUSTED_ACTOR_ID"]}
+{
+  "projectId": "PROJECT_ID",
+  "repository": "OWNER/REPO",
+  "assigners": ["TRUSTED_ACTOR_ID"],
+  "baseBranches": ["main", "feat/ABC-*"],
+  "setup": [["node", "scripts/prepare-job.mjs"]]
+}
 ```
 
-This grants listed assigners the ability to request code execution and draft
-PRs. Only include trusted IDs already allowed in access.json. Only new
-assignment events qualify. Comments, triggers and peer messages retain the
-normal MCP-only behavior. The task must belong to this project and still be
-assigned to this agent. Delete the file to disable publication.
+`baseBranches` and `setup` are optional. This grants listed assigners the
+ability to request code execution and draft PRs. Only include trusted IDs
+already allowed in access.json. Delete the file to disable code mode.
 
-The bridge checks out main into a new jobs/ directory for each assignment.
-It keeps Git metadata in state/ and uses a fresh Codex thread. The shell
-runs under the existing workspace policy without extra approvals or network.
-A successful worker explicitly requests publication with a final READY_FOR_PR
+**What starts code work.** An assignment by a listed assigner, or a mention by
+one on a task whose pull request this bridge opened. The task must belong to
+this project and still be assigned to this agent. Everything else, including
+mentions and assignments OnePM Assistant made for someone, stays MCP-only. If asked for code
+there, the agent answers with one sentence about code mode.
+
+**New work.** The bridge checks out the target branch into a new jobs/
+directory. It keeps Git metadata in state/ and uses a fresh Codex thread. The
+shell runs under the existing workspace policy without extra approvals or
+network. A successful worker requests publication with a final READY_FOR_PR
 line. The host stages non-ignored files, checks the diff and assignment,
 pushes a new onepm/task-* branch and opens a draft PR. It never merges.
+
+**Follow-up on the same PR.** The bridge records the branch and number of each
+PR it opens in `state/repository-tasks.json`, which workers can't read or
+write. A mention continues from that branch and adds commits to it. The PR must
+still be open. Pushes are never forced, so it can't rebase, and a push fails if
+the branch moved while the worker was busy. Branch names in comments are ignored.
+
+**Target branch.** The default is `main`. To use another, a listed assigner
+first mentions the agent in a comment whose very first line is the mention and
+the base, and nothing else, and then assigns the task:
+
+```text
+@agent base: feat/ABC-12-parent
+```
+
+A `base:` anywhere else (a later line, a quote, code, the task title) is
+ignored. The name must match `baseBranches`, where `*` stands for any characters
+except `/`, must exist in the repository, and can't be an `onepm/` branch the
+bridge pushes to. Without that key only `main` is allowed. The latest accepted line stays in
+force for the task. It has to be a mention: OnePM authenticates who sent an
+event, while its comment list doesn't show when a comment was imported under
+someone's account. The target of an open PR can't be changed this way.
+
+**Workspace setup.** Up to five commands, each an argument list rather than a
+shell line, run in order before the worker starts. Dependency scripts are
+untrusted code, so they run through Codex in the worker's own sandbox: no
+network, credentials or access to state/. Before the first one the bridge checks
+that the sandbox hides its state. Tools that download packages or write to a
+cache outside the job directory fail. A failed step, or one that changes files
+Git tracks or doesn't ignore, stops the job. No `.env` file is ever copied.
+
+For pnpm, install offline from the host's existing store, which the sandbox can
+read but not write. Name the store explicitly: without `--store-dir`, pnpm sees
+that it can't write to the default store and silently picks an empty one in the
+temporary folder, so `--offline` fails with `ERR_PNPM_NO_OFFLINE_TARBALL`. Find
+the path with `pnpm store path` as the bridge's user:
+
+```json
+"setup": [["pnpm", "install", "--offline", "--frozen-lockfile",
+  "--store-dir", "/Users/USER/Library/pnpm/store/v3",
+  "--config.package-import-method=clone-or-copy",
+  "--config.side-effects-cache=false"]]
+```
+
+`clone-or-copy` gives the job its own copies, never hard links into the store,
+so nothing the worker writes in node_modules can change the store. With the side
+effects cache off, install scripts never write build output into it. Only
+packages already in the store install; run `pnpm install` yourself, outside the
+bridge, when the lockfile gains new ones.
+
+**Git on the worker's files.** The worker controls every file in the checkout,
+so host Git never reads that folder. Repositories with submodules are refused.
+After setup, and to publish, the bridge copies the checkout into a fresh
+state/tree-* folder that no sandbox can reach, and Git, with the bridge's own
+metadata, reads only the copy. The copy follows nothing: the folder must still
+be the one created for the job, links are copied as links and only when they
+stay inside it, and a `.git` entry, a hard link, a device, socket or pipe
+refuses the job, as does a file over 50 MB, more than 1 GB or 200,000 entries
+in all, or a copy taking over 120 seconds (`SNAPSHOT_LIMITS`). The copy is
+removed when Git is done. `node_modules` folders without tracked files aren't copied,
+so installed dependencies are never published. Git runs with submodules
+ignored and fsmonitor and hooks off, and changes to submodule entries are never
+published.
+
+**Worker environment.** Workers and setup inherit only `WORKER_ENV` (PATH,
+HOME, locale and a few toolchain variables), and can't read the common
+credential stores in `HIDDEN_HOME_PATHS` (all of `~/.config`, cloud, registry,
+Git, keychains and other agent runtimes' files), nor any `.env` or `.env.*` file
+under home. That includes a job's own `.env.example`: a deny can't make
+exceptions. One permission profile serves every worker, so any worker can
+still read other jobs' checkouts under jobs/: denying jobs/ would also deny
+each job its own folder.
+
 The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment
 files are blocked. This is not a secret scanner. Only use trusted projects

@@ -1,14 +1,20 @@
+import type { Exec, RepositoryJob } from "./repository.ts";
+
 export type Sender = {
   actorId?: string | null;
   actorKind?: string;
   actorSource?: string;
   kind: string;
+  // Set when OnePM Assistant wrote the words for the actor.
+  via?: string;
 };
 export type EventIdentity = Sender & { sequence: number };
 export type Delivery = {
   content: string;
   meta: { chat_id?: string; task_key?: string };
 };
+// What the feed knew about the event before formatting it.
+export type DeliveryDetails = { text?: string | null };
 export type TaskReport = {
   ticket: string;
   outcome: string;
@@ -20,6 +26,8 @@ export type QueuedEvent = {
   taskKey?: string;
   chatId: string;
   content: string;
+  // Target branches named in the comment itself, outside quotes and code.
+  bases?: string[];
   inFlight?: boolean;
 };
 export type Reply = {
@@ -57,6 +65,7 @@ export interface TurnServer {
     onStarted?: () => void,
   ): Promise<string>;
   steer(thread: string, text: string): Promise<boolean>;
+  exec?: Exec;
 }
 export type Slot = {
   server?: TurnServer;
@@ -67,12 +76,8 @@ export type Slot = {
   isolated?: boolean;
 };
 export type SchedulerDeps = {
-  prepareJob?: (
-    event: QueuedEvent,
-  ) => Promise<
-    | { cwd: string; publish: (allowed: () => boolean) => Promise<string> }
-    | undefined
-  >;
+  prepareJob?: (event: QueuedEvent) => Promise<RepositoryJob | undefined>;
+  needsJob?: (event: QueuedEvent) => boolean;
   canDeliver: (event: QueuedEvent) => boolean;
   inbox: Inbox;
   getServer: () => Promise<TurnServer>;

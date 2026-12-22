@@ -20,5 +20,7 @@
 	"v2/ThreadStartedNotification.json": "f43fd15c09a05782c9891a5b9f5777e78932210e0423d8773d9eca3261e47f1c",
 	"v2/ThreadStatusChangedNotification.json": "538acb0fee602ec811ae7c7be1d92a6ba47ce1e235ce5c2c9e0d5872f93d8df3",
 	"v2/ThreadInjectItemsParams.json": "bc2b62895d5f357f8098f6fc6788d1ead5eadf2568cc911d8793babff5fe857c",
-	"v2/ThreadInjectItemsResponse.json": "943a763669893dd11f2d3919fbc04421fd1ec80c87e0922996023dbf59b657cf"
+	"v2/ThreadInjectItemsResponse.json": "943a763669893dd11f2d3919fbc04421fd1ec80c87e0922996023dbf59b657cf",
+	"v2/CommandExecParams.json": "321b709531b2dca74ff5ca30f40b926a5dfaa34478e7f923fc83a155498b580b",
+	"v2/CommandExecResponse.json": "f40282af0193d753edd4df784fd96054da3634ec41965619e8ffd27141a21191"
 }

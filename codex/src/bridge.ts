@@ -1,6 +1,4 @@
-import { peerOfChat } from "../../claude-code/src/lib/agentChat.mjs";
-
-import { appServerArgs } from "./lib/index.ts";
+import { appServerArgs, queuedEvent } from "./lib/index.ts";
 import { mkdirSync, realpathSync, watchFile, unwatchFile } from "node:fs";
 import { resolve } from "node:path";
 import { SELF_RETRY_MS } from "../../openclaw/src/constants/onepm.mjs";
@@ -14,6 +12,7 @@ import { createAccessReporter } from "../../claude-code/src/services/accessRepor
 import { createEventFeed } from "../../claude-code/src/services/eventFeed.mjs";
 import { createStateFiles } from "../../claude-code/src/services/stateFiles.mjs";
 import {
+  needsRepositoryJob,
   prepareRepositoryJob,
   connectAppServer,
   connectProfile,
@@ -25,6 +24,7 @@ import {
 } from "./services/index.ts";
 import {
   createInbox,
+  readRepositoryConfig,
   readTaskLimit,
   taskLimitPath,
 } from "./repositories/index.ts";
@@ -34,7 +34,11 @@ import {
   TASK_LIMIT_REFRESH_MS,
   REPORT_RECOVERY_MS,
 } from "./constants/index.ts";
-import type { Delivery, EventIdentity } from "./types/index.ts";
+import type {
+  Delivery,
+  DeliveryDetails,
+  EventIdentity,
+} from "./types/index.ts";
 
 let terminal: Awaited<ReturnType<typeof openTerminal>> | undefined;
 const log = (message = "") => {
@@ -84,6 +88,13 @@ const getServer = async () => {
       args: appServerArgs(profileRoot),
       cwd,
       env: codexEnv,
+      codeMode: () => {
+        try {
+          return Boolean(readRepositoryConfig(profileRoot, self.projectId));
+        } catch {
+          return false;
+        }
+      },
     });
   }
   await server.ready;
@@ -95,6 +106,11 @@ const inbox = createInbox(stateDir, (report) => terminal?.report(report));
 const secrets = [apiKey, process.env.OPENAI_API_KEY];
 const scheduler = createScheduler({
   inbox,
+  needsJob: (event) =>
+    needsRepositoryJob(event, {
+      profile: profileRoot,
+      projectId: self.projectId,
+    }),
   prepareJob: (event) =>
     prepareRepositoryJob(event, {
       profile: profileRoot,
@@ -129,22 +145,13 @@ const feed = createEventFeed({
   self,
   log,
   admits: () => !stopped,
-  deliver: ({ content, meta }: Delivery, event: EventIdentity) => {
-    if (meta.chat_id)
-      inbox.enqueue({
-        sequence: event.sequence,
-        sender: {
-          actorId: event.actorId,
-          actorKind: event.actorKind,
-          actorSource: event.actorSource,
-          kind: event.kind,
-        },
-        chatId: meta.chat_id,
-        taskKey: meta.task_key,
-        content: peerOfChat(meta.chat_id)
-          ? content
-          : `OnePM taskId: ${meta.chat_id}\n${content}`,
-      });
+  deliver: (
+    delivery: Delivery,
+    event: EventIdentity,
+    details?: DeliveryDetails,
+  ) => {
+    const queued = queuedEvent(delivery, event, details);
+    if (queued) inbox.enqueue(queued);
     scheduler.wake();
   },
 });

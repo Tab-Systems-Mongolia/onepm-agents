@@ -36,13 +36,28 @@ test(
     });
     t.after(server.close);
     await server.ready;
-    const slow = assert.rejects(server.startTurn("slow", "first"), /timed out/);
-    await delay(120);
-    const other = server.startTurn("other", "second");
-    await slow;
+    // Turn deadlines run on a mocked clock, so a slow runner can't make the
+    // second turn reach its own deadline: only the ticks below move time.
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const started = (threadId: string, text: string) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      return {
+        reply: server.startTurn(threadId, text, resolve),
+        started: promise,
+      };
+    };
+    const slow = started("slow", "first");
+    const slowFailed = assert.rejects(slow.reply, /timed out/);
+    await slow.started;
+    t.mock.timers.tick(100);
+    const other = started("other", "second");
+    await other.started;
+    // 200 ms after the first turn started, 100 ms after the second.
+    t.mock.timers.tick(100);
+    await slowFailed;
     assert.equal(server.isClosed(), false);
     assert.ok(await server.steer("other", "finish"));
-    assert.match(await other, /finish/);
+    assert.match(await other.reply, /finish/);
   },
 );
 
