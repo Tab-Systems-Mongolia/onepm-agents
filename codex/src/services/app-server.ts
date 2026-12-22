@@ -160,11 +160,13 @@ export const connectAppServer = ({
       threadId &&
       (await request("thread/resume", { ...options, threadId }).catch(
         (error) => {
-          if (!(
-            error instanceof Error &&
-            "threadMissing" in error &&
-            error.threadMissing
-          ))
+          if (
+            !(
+              error instanceof Error &&
+              "threadMissing" in error &&
+              error.threadMissing
+            )
+          )
             throw error;
           return null;
         },

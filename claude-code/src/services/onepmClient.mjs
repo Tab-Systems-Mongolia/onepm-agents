@@ -62,6 +62,12 @@ export const createOnepmClient = (baseUrl, apiKey, fetchImpl = fetch) => {
         method: "POST",
         body: JSON.stringify({ to, text }),
       }),
+    // Adds the agent's own emoji reaction to a comment (ONEPM-318).
+    react: (commentId, emoji) =>
+      request(`/comment-reaction/${id(commentId)}`, {
+        method: "PUT",
+        body: JSON.stringify({ emoji, reacted: true }),
+      }),
     // Shows people the agent is writing a reply on the task.
     setBusy: (taskId, busy) =>
       request("/project-agent/busy", {

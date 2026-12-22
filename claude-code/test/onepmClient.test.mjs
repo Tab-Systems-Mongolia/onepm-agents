@@ -58,4 +58,18 @@ describe("createOnepmClient project reads", () => {
       busy: true,
     });
   });
+
+  it("reacts on a comment as the agent", async () => {
+    const { requests, fetchImpl } = recordingFetch();
+    const client = createOnepmClient("https://pm.test", "opm_key", fetchImpl);
+
+    await client.react("c/1", "👀");
+
+    assert.equal(requests[0].url, "https://pm.test/api/comment-reaction/c%2F1");
+    assert.equal(requests[0].init.method, "PUT");
+    assert.deepEqual(JSON.parse(requests[0].init.body), {
+      emoji: "👀",
+      reacted: true,
+    });
+  });
 });

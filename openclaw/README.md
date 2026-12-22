@@ -66,7 +66,7 @@ OpenClaw drops everyone else, and it posts nothing on the task for them. There i
 
 From 0.4.0 the plugin also sends `allowFrom` to OnePM each time it starts, so OnePM refuses assignments and mentions from anyone else up front; restart the gateway after changing the list. OnePM takes named users only: a `*` keeps working in OpenClaw but isn't sent. You, as the agent's owner, may always give it work in person. Your other agents count as themselves, not as you, so add an agent's own user id if it should be able to assign or mention this one.
 
-By default the agent answers mentions, assignments, and comments that mention it. To have it read every comment on the tasks it's in, turn the mention rule off:
+By default the agent answers mentions, assignments, and every comment on a task assigned to it (from 0.4.3). On tasks it only took part in, a comment has to mention it. To have it read every comment there too, turn the mention rule off:
 
 ```sh
 openclaw config set channels.onepm.requireMention false --strict-json

@@ -1,4 +1,4 @@
-import { RATE_LIMITED_STATUS } from "../constants/onepm.mjs";
+import { EVENT_KINDS, RATE_LIMITED_STATUS } from "../constants/onepm.mjs";
 import { borrowsOwner, isRequest, taskKeyOf } from "../lib/eventMessage.mjs";
 import { OnepmHttpError } from "./onepmClient.mjs";
 
@@ -48,6 +48,19 @@ const isSkippable = (error) =>
 // is fetched for the event, so a sender OpenClaw would refuse costs no reads.
 // The cursor moves past an event once it is handled or dropped, so nothing
 // is handled twice.
+// Whether the comment's task is assigned to this agent now. OnePM also sends
+// comments on tasks the agent only took part in, and those need a mention.
+const isOnOwnTask = async (client, event, self) => {
+  if (event.kind !== EVENT_KINDS.comment) return false;
+  try {
+    const task = await client.task(event.taskId);
+    return Boolean(self.id) && (task?.assigneeId ?? task?.userId) === self.id;
+  } catch (error) {
+    if (!isSkippable(error)) throw error;
+    return false;
+  }
+};
+
 export const createEventFeed = ({
   client,
   cursor,
@@ -83,7 +96,8 @@ export const createEventFeed = ({
       log(`couldn't read task ${event.taskId}: ${errorText(error)}`);
       details = detailsOnEvent(event);
     }
-    await handle(event, details);
+    const onOwnTask = await isOnOwnTask(client, event, self);
+    await handle(event, { ...details, onOwnTask });
   };
 
   const drainOnce = async () => {

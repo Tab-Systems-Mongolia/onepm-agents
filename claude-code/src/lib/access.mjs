@@ -87,7 +87,8 @@ export const mentionsAgent = (text, self) => {
 };
 
 // requireMention: only mentions, assignments and comments that mention the
-// agent. Otherwise every comment on its tasks.
+// agent; the event feed also lets through comments on a task assigned to it.
+// Otherwise every comment on tasks it took part in.
 export const passesMentionRule = (event, access, text, self) => {
   if (!access.requireMention || isTriggerEvent(event)) return true;
   // A message from another agent is addressed to this one, like a mention.

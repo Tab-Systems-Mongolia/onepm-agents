@@ -66,6 +66,10 @@ test("bridge admits mentions, steers via WebSocket and recovers a failed comment
       case "/api/project-agent/busy":
         busy.push(payload);
         break;
+      // Assigned to someone else, so its comments need a mention.
+      case "/api/task/task":
+        response.end(JSON.stringify({ id: "task", assigneeId: "someone" }));
+        return;
       case "/api/comment/task":
         comments.push(payload.content);
         if (!available) response.statusCode = 503;

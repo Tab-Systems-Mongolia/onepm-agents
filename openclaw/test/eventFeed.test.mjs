@@ -178,6 +178,7 @@ describe("drain", () => {
       taskTitle: "Fetched title",
       actorName: "Ana",
       text: "<p>from comment</p>",
+      onOwnTask: false,
     });
   });
 
@@ -247,5 +248,26 @@ describe("an agent named as its owner", () => {
       ["e3"],
     );
     assert.equal(cursor.read(), 3);
+  });
+});
+
+describe("comments on the agent's own task", () => {
+  const onOwnTask = async (task, extra) => {
+    const { feed, handled } = feedWith(
+      fakeClient([event(1, extra)], { task }),
+      memoryCursor(0),
+    );
+    await feed.drain();
+    return handled[0]?.details.onOwnTask;
+  };
+
+  it("are marked only while the task is assigned to the agent", async () => {
+    assert.equal(await onOwnTask({ assigneeId: "agent-1" }), true);
+    assert.equal(await onOwnTask({ assigneeId: "someone" }), false);
+    assert.equal(await onOwnTask({ assigneeId: null }), false);
+    assert.equal(
+      await onOwnTask(new OnepmHttpError("GET", "/task", 404)),
+      false,
+    );
   });
 });

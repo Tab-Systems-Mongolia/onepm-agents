@@ -76,6 +76,10 @@ describe("addressesAgent", () => {
     assert.equal(addressesAgent({ kind: "comment" }, "hello all", self), false);
     assert.equal(addressesAgent({ kind: "comment" }, "hey @claw", self), true);
     assert.equal(
+      addressesAgent({ kind: "comment" }, "hello all", self, true),
+      true,
+    );
+    assert.equal(
       addressesAgent(
         { kind: "comment" },
         '<kaneo-mention id="agent-1" label="x">',

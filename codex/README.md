@@ -50,8 +50,9 @@ to add OnePM user or agent IDs. The bridge rechecks senders before
 starting queued work or forwarding follow-ups. Removing a sender does not
 cancel a running turn. Older queued events without sender metadata are
 skipped on upgrade. Resend those instructions if needed.
-`requireMention` defaults to `true`. Set it to `false` to receive task comments
-from allowed senders even when they do not mention the agent. The IDs of
+`requireMention` defaults to `true`. Comments from allowed
+senders on a task assigned to the agent always arrive. Set it to `false` to also
+receive comments that don't mention it on tasks it only took part in. The IDs of
 recent refused senders are recorded in `dropped.json`.
 
 The bridge maintains one Codex thread per task or peer agent and runs three

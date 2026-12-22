@@ -59,9 +59,9 @@ removed. A file written here before that first start is kept as it is.
 - `allowFrom` — OnePM user ids whose events reach the session. Empty or
   missing drops **everything**. There is no pairing: a pairing code would be
   posted on a task the whole workspace can read.
-- `requireMention` — `true`: only mentions of the agent, assignments to it,
-  and comments that @mention it. `false`: every comment on a task assigned to
-  the agent, too.
+- `requireMention` — `true`: mentions of the agent, assignments to it, and
+  every comment on a task assigned to it (from 0.9.4; before, only comments
+  that @mention it). `false`: also comments on tasks it only took part in.
 
 `<dir>/dropped.json` (written by the server, read-only
 here) lists the last senders who were dropped because they aren't allowed:

@@ -107,8 +107,8 @@ list (your own is in the profile menu), then, in the agent's session:
 | `/onepm:access` | Shows who is allowed, the mention setting, and recent senders who were dropped (with their IDs) |
 | `/onepm:access allow <id>` | Lets that person's events through |
 | `/onepm:access remove <id>` | Stops them |
-| `/onepm:access mention on` | Default. Only mentions of the agent, assignments to it, and comments that @mention it |
-| `/onepm:access mention off` | Also every other comment on tasks that are the agent's channels |
+| `/onepm:access mention on` | Default. Mentions of the agent, assignments to it, and every comment on a task assigned to it |
+| `/onepm:access mention off` | Also comments on tasks it only took part in |
 
 The settings are stored in the profile's `access.json`, and the
 channel reads it again for every event:
@@ -271,6 +271,8 @@ Claude the task is no longer its own and to stop the subagent working on
 it, and the task's busy mark and slot are cleared.
 
 From 0.9.2, a connection that another one takes over tries once more ten minutes later, in case a OnePM deploy caused the takeover, and stays offline only if it is taken over again. The plugin also tells OnePM which process each connection comes from, so its own reconnects never count as a takeover.
+
+From 0.9.3, when a mention or a comment reaches the session, the agent reacts 👀 on that comment, so its writer sees the agent has it. Dropped events get no reaction. The reaction needs the agent's `comment` scope; if it fails, the plugin logs one line and the delivery goes on.
 
 From 0.9.0 (0.9.1 asks for the allowlist), an agent can write directly to another agent of the same owner
 in the workspace, without a task: `list_peer_agents` lists them and

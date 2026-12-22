@@ -111,7 +111,12 @@ export const handleOnepmInbound = async ({
 }) => {
   const core = getOnepmRuntime();
   const message = formatEvent(event, details);
-  const wasMentioned = addressesAgent(event, details.text, self);
+  const wasMentioned = addressesAgent(
+    event,
+    details.text,
+    self,
+    details.onOwnTask,
+  );
   const route = routeFor(cfg, account, message.chatId);
   const access = await resolveAccess({
     core,

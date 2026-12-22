@@ -4,7 +4,14 @@ import {
   isDeliverableKind,
   passesMentionRule,
 } from "../lib/access.mjs";
+import {
+  EVENT_KINDS,
+  RATE_LIMITED_STATUS,
+  SEEN_REACTION_EMOJI,
+  SEEN_REACTION_KINDS,
+} from "../constants/onepm.mjs";
 import { formatEvent, taskKeyOf } from "../lib/eventMessage.mjs";
+import { OnepmHttpError } from "./onepmClient.mjs";
 
 const errorText = (error) =>
   error instanceof Error ? error.message : String(error);
@@ -40,6 +47,28 @@ export const resolveDetails = async (client, event, self) => {
     details.actorName ??= comment.user?.name ?? null;
   }
   return details;
+};
+
+// OnePM refused the read (the task was deleted or moved away), so trying
+// again won't help.
+const isRefused = (error) =>
+  error instanceof OnepmHttpError &&
+  error.status < 500 &&
+  error.status !== RATE_LIMITED_STATUS;
+
+// Whether the comment's task is assigned to this agent now. OnePM also sends
+// comments on tasks the agent only took part in. A task that can't be read
+// any more isn't its task; any other failure is thrown, so the comment is
+// tried again rather than lost.
+const isOnOwnTask = async (client, event, self) => {
+  if (event.kind !== EVENT_KINDS.comment || !event.taskId) return false;
+  try {
+    const task = await client.task(event.taskId);
+    return Boolean(self.id) && (task?.assigneeId ?? task?.userId) === self.id;
+  } catch (error) {
+    if (isRefused(error)) return false;
+    throw error;
+  }
 };
 
 // Set by `handle` for an event `admits` refused: it stays unread for now.
@@ -102,10 +131,13 @@ export const createEventFeed = ({
         text: event.text ?? null,
       };
     }
-    if (!passesMentionRule(event, access, details.text, self)) {
+    if (
+      !passesMentionRule(event, access, details.text, self) &&
+      !(await isOnOwnTask(client, event, self))
+    ) {
       dropped(
         event,
-        "requireMention is on and the comment doesn't mention the agent",
+        "requireMention is on: the comment doesn't mention the agent and the task isn't assigned to it",
       );
       return;
     }
@@ -114,6 +146,20 @@ export const createEventFeed = ({
     log(
       `delivered ${event.kind} ${event.id} on ${meta.task_key ?? event.taskId}`,
     );
+    markSeen(event);
+  };
+
+  // 👀 on a comment that reached the session. Not awaited: a missing scope
+  // or a failed request only costs the reaction, never the delivery.
+  const markSeen = (event) => {
+    if (!event.commentId || !SEEN_REACTION_KINDS.includes(event.kind)) return;
+    Promise.resolve()
+      .then(() => client.react(event.commentId, SEEN_REACTION_EMOJI))
+      .catch((error) =>
+        log(
+          `couldn't react on comment ${event.commentId}: ${errorText(error)}`,
+        ),
+      );
   };
 
   const drainOnce = async () => {

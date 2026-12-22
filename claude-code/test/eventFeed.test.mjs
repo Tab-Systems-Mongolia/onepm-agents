@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createEventFeed } from "../src/services/eventFeed.mjs";
+import { OnepmHttpError } from "../src/services/onepmClient.mjs";
 
 const self = {
   id: "agent-1",
@@ -36,7 +37,8 @@ const fakeClient = (events, { task, comments } = {}) => {
     },
     task: async (taskId) => {
       calls.push(["task", taskId]);
-      if (!task) throw new Error("GET /task: HTTP 404");
+      if (!task) throw new OnepmHttpError("GET", "/task", 404);
+      if (task instanceof Error) throw task;
       return task;
     },
     comments: async (taskId) => {
@@ -306,5 +308,147 @@ describe("createEventFeed", () => {
     await feed.skipHistory();
     assert.equal(state.cursor, 3);
     await feed.drain();
+  });
+});
+
+describe("createEventFeed seen reaction (ONEPM-318)", () => {
+  const allowed = { allowFrom: ["owner-1"], requireMention: false };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const feedWith = (events, react, access = allowed) => {
+    const client = { ...fakeClient(events), react };
+    const state = memoryState(access, 0);
+    const delivered = [];
+    const logged = [];
+    const feed = createEventFeed({
+      client,
+      state,
+      owner,
+      self,
+      deliver: async (message) => delivered.push(message),
+      log: (line) => logged.push(line),
+    });
+    return { feed, state, delivered, logged };
+  };
+
+  it("reacts 👀 on a delivered mention or comment, and nothing else", async () => {
+    const reacted = [];
+    const { feed } = feedWith(
+      [
+        event(1, { text: "hi" }),
+        event(2, { kind: "comment", text: "on your task" }),
+        event(3, { kind: "assignment", commentId: null }),
+        event(4, { kind: "agent_message", commentId: "c4", text: "x" }),
+      ],
+      async (commentId, emoji) => reacted.push([commentId, emoji]),
+    );
+    await feed.drain();
+    await settle();
+    assert.deepEqual(reacted, [
+      ["c1", "👀"],
+      ["c2", "👀"],
+    ]);
+  });
+
+  it("doesn't react on a dropped event", async () => {
+    const reacted = [];
+    const { feed, delivered } = feedWith(
+      [event(1, { actorId: "stranger", text: "hi" })],
+      async (commentId) => reacted.push(commentId),
+    );
+    await feed.drain();
+    await settle();
+    assert.equal(delivered.length, 0);
+    assert.deepEqual(reacted, []);
+  });
+
+  it("keeps delivering when the reaction fails", async () => {
+    const { feed, state, delivered, logged } = feedWith(
+      [event(1, { text: "a" }), event(2, { text: "b" })],
+      async () => {
+        throw new Error("PUT /comment-reaction/c1: HTTP 403");
+      },
+    );
+    await feed.drain();
+    await settle();
+    assert.equal(delivered.length, 2);
+    assert.equal(state.cursor, 2);
+    assert.ok(
+      logged.some((line) => line.startsWith("couldn't react on comment c1")),
+    );
+  });
+
+  it("doesn't wait for the reaction before the next event", async () => {
+    let release;
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    const { feed, delivered } = feedWith(
+      [event(1, { text: "a" }), event(2, { text: "b" })],
+      () => pending,
+    );
+    await feed.drain();
+    assert.equal(delivered.length, 2);
+    release();
+  });
+});
+
+describe("comments without a mention", () => {
+  const access = { allowFrom: ["owner-1"], requireMention: true };
+  const comment = event(1, {
+    kind: "comment",
+    text: "please check this",
+    actorName: "Sura",
+    taskTitle: "Title",
+    taskKey: "ONEPM-1",
+  });
+
+  it("arrive on a task assigned to the agent", async () => {
+    const { delivered, state } = await run({
+      events: [comment],
+      access,
+      task: { title: "Title", number: 1, assigneeId: "agent-1" },
+    });
+    assert.equal(delivered.length, 1);
+    assert.equal(state.cursor, 1);
+  });
+
+  it("are dropped on a task the agent only took part in, or can't read", async () => {
+    for (const task of [
+      { title: "Title", number: 1, assigneeId: "someone" },
+      { title: "Title", number: 1, assigneeId: null },
+      undefined,
+    ]) {
+      const { delivered, state } = await run({
+        events: [comment],
+        access,
+        task,
+      });
+      assert.equal(delivered.length, 0);
+      assert.equal(state.cursor, 1);
+    }
+  });
+
+  it("still need a sender on the allowlist", async () => {
+    const { delivered, client } = await run({
+      events: [{ ...comment, actorId: "stranger" }],
+      access,
+      task: { title: "Title", number: 1, assigneeId: "agent-1" },
+    });
+    assert.equal(delivered.length, 0);
+    assert.equal(
+      client.calls.some(([name]) => name === "task"),
+      false,
+    );
+  });
+
+  it("are tried again when OnePM can't answer", async () => {
+    const { delivered, state } = await run({
+      events: [comment],
+      access,
+      task: new OnepmHttpError("GET", "/task", 503),
+    });
+    assert.equal(delivered.length, 0);
+    assert.equal(state.cursor, 0);
   });
 });

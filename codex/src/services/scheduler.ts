@@ -42,14 +42,16 @@ export const createScheduler = ({
           if (peer) await client.messageAgent(peer, reply.text);
           else await client.postComment(chatId, reply.text);
         } catch (error) {
-          if (!(
-            error instanceof Error &&
-            "status" in error &&
-            typeof error.status === "number" &&
-            error.status >= HTTP_BAD_REQUEST &&
-            error.status < HTTP_SERVER_ERROR &&
-            error.status !== HTTP_RATE_LIMIT
-          )) {
+          if (
+            !(
+              error instanceof Error &&
+              "status" in error &&
+              typeof error.status === "number" &&
+              error.status >= HTTP_BAD_REQUEST &&
+              error.status < HTTP_SERVER_ERROR &&
+              error.status !== HTTP_RATE_LIMIT
+            )
+          ) {
             inbox.deferReply(reply);
             log("OnePM reply could not be posted; it will be retried");
             return;

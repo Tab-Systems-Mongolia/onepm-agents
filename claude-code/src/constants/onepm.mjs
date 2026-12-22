@@ -94,6 +94,10 @@ export const TRIGGER_KINDS = [
   EVENT_KINDS.reassigned,
 ];
 export const TRIGGER_SOURCE = "trigger";
+// A comment that reached the session gets this reaction from the agent, so
+// its writer sees the agent has it (ONEPM-318).
+export const SEEN_REACTION_EMOJI = "👀";
+export const SEEN_REACTION_KINDS = [EVENT_KINDS.mention, EVENT_KINDS.comment];
 // The chat_id of a conversation with another agent: this prefix and its id.
 export const AGENT_CHAT_PREFIX = "agent:";
 // What OnePM takes in one agent_message; a longer reply is sent in parts.

@@ -103,8 +103,9 @@ export const mentionsAgent = (text, self) => {
 };
 
 // A mention or an assignment always addresses the agent; a comment only
-// when it mentions it. OpenClaw's requireMention gate reads this.
-export const addressesAgent = (event, text, self) =>
+// when it mentions it or its task is assigned to it. OpenClaw's requireMention gate reads this.
+export const addressesAgent = (event, text, self, onOwnTask = false) =>
+  onOwnTask ||
   isTriggerEvent(event) ||
   event.kind === EVENT_KINDS.mention ||
   event.kind === EVENT_KINDS.assignment ||
