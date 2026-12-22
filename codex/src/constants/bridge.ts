@@ -57,3 +57,24 @@ export const TERMINAL_INSTRUCTIONS = [
 ].join(" ");
 export const HTTP_UNAUTHORIZED = 401;
 export const HTTP_FORBIDDEN = 403;
+// Credential stores in the home folder that event workers never need. Their
+// sandbox may read the rest of the disk, and what a worker reads can leave in
+// a pull request or a OnePM reply.
+export const HIDDEN_HOME_PATHS = [
+  ".netrc",
+  ".npmrc",
+  ".yarnrc.yml",
+  ".pypirc",
+  ".aws/**",
+  ".azure/**",
+  ".docker/**",
+  ".kube/**",
+  ".gnupg/**",
+  ".fly/**",
+  ".config/gcloud/**",
+  ".config/glab-cli/**",
+  ".config/hcloud/**",
+  ".config/anthropic/**",
+  ".config/configstore/**",
+  ".onepm-agent/**",
+];

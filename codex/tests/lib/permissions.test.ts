@@ -71,3 +71,19 @@ test("a turn without code access answers coding requests with one plain sentence
   assert.ok(replyInstructions(false, true).includes(CODE_MODE_UNSTARTED));
   assert.ok(!replyInstructions(true).includes("can't change code"));
 });
+
+test("event workers can't read common credential stores or the SSH agent", () => {
+  const worker = appServerArgs("/srv/profile", "/users/service").join(" ");
+  for (const path of [
+    "/users/service/.netrc",
+    "/users/service/.npmrc",
+    "/users/service/.aws/**",
+    "/users/service/.docker/**",
+    "/users/service/.onepm-agent/**",
+    "/users/service/.config/gcloud/**",
+  ])
+    assert.ok(worker.includes(`"${path}" = "deny"`), path);
+  assert.match(worker, /"SSH_AUTH_SOCK"\]/);
+  const terminal = terminalArgs("/srv/profile", "/users/service").join(" ");
+  assert.ok(!terminal.includes('"/users/service/.npmrc" = "deny"'));
+});

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { PERMISSION_PROFILE } from "../constants/index.ts";
+import { HIDDEN_HOME_PATHS, PERMISSION_PROFILE } from "../constants/index.ts";
 
 // Supply the profile for this process only. Passing the legacy sandbox field
 // on a thread would silently discard these read restrictions.
@@ -24,6 +24,7 @@ export const codexArgs = (
       ? [
           join(home, ".config", "gh", "**"),
           join(home, ".git-credentials"),
+          ...HIDDEN_HOME_PATHS.map((path) => join(home, path)),
           join(profile, "terminal", "**"),
           join(profiles, "**", "terminal", "**"),
         ]
@@ -44,7 +45,7 @@ export const codexArgs = (
     "-c",
     interactive
       ? 'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY"]'
-      : 'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY","GH_*","GITHUB_*","GIT_*"]',
+      : 'shell_environment_policy.exclude=["ONEPM_AGENT_KEY","OPENAI_API_KEY","GH_*","GITHUB_*","GIT_*","SSH_AUTH_SOCK"]',
     "-c",
     `default_permissions="${PERMISSION_PROFILE}"`,
     "-c",

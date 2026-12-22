@@ -6,7 +6,7 @@ export const MAX_SETUP_STEPS = 5;
 export const COMMAND_TIMEOUT_MS = 120_000;
 export const SETUP_TIMEOUT_MS = 15 * 60_000;
 export const HIDDEN_ENV =
-  /^(ONEPM_AGENT_KEY|OPENAI_API_KEY|GH_.*|GITHUB_.*|GIT_.*)$/;
+  /^(ONEPM_AGENT_KEY|OPENAI_API_KEY|GH_.*|GITHUB_.*|GIT_.*|SSH_AUTH_SOCK)$/;
 export const PROTECTED_FILES =
   /(^|\/)(\.github|\.gitmodules|\.env[^/]*|\.npmrc|\.ssh|[^/]*\.(pem|key))(\/|$)/i;
 // Applied to every host-side Git command. The worker controls the checkout,
