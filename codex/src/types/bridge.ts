@@ -1,8 +1,12 @@
+import type { Exec, RepositoryJob } from "./repository.ts";
+
 export type Sender = {
   actorId?: string | null;
   actorKind?: string;
   actorSource?: string;
   kind: string;
+  // Set when OnePM Assistant wrote the words for the actor.
+  via?: string;
 };
 export type EventIdentity = Sender & { sequence: number };
 export type Delivery = {
@@ -57,6 +61,7 @@ export interface TurnServer {
     onStarted?: () => void,
   ): Promise<string>;
   steer(thread: string, text: string): Promise<boolean>;
+  exec?: Exec;
 }
 export type Slot = {
   server?: TurnServer;
@@ -67,12 +72,8 @@ export type Slot = {
   isolated?: boolean;
 };
 export type SchedulerDeps = {
-  prepareJob?: (
-    event: QueuedEvent,
-  ) => Promise<
-    | { cwd: string; publish: (allowed: () => boolean) => Promise<string> }
-    | undefined
-  >;
+  prepareJob?: (event: QueuedEvent) => Promise<RepositoryJob | undefined>;
+  needsJob?: (event: QueuedEvent) => boolean;
   canDeliver: (event: QueuedEvent) => boolean;
   inbox: Inbox;
   getServer: () => Promise<TurnServer>;

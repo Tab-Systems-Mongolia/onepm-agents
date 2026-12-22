@@ -9,7 +9,7 @@
     "start": "node src/bridge.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts tests/*/*.test.ts",
-    "check:protocol": "node --test tests/protocol-check.ts tests/mcp-check.ts"
+    "check:protocol": "node --test tests/protocol-check.ts tests/mcp-check.ts tests/exec-check.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",

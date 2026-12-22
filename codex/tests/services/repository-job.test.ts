@@ -10,7 +10,12 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { prepareRepositoryJob } from "../../src/services/repository-job.ts";
+import {
+  needsRepositoryJob,
+  prepareRepositoryJob,
+} from "../../src/services/repository-job.ts";
+import { requestedBases, matchesBranch } from "../../src/lib/index.ts";
+import type { Exec } from "../../src/types/index.ts";
 
 test("trusted assignment checks out main and publishes only to the configured draft PR target", async (t) => {
   const profile = mkdtempSync(join(tmpdir(), "onepm-job-"));
@@ -100,4 +105,304 @@ test("trusted assignment checks out main and publishes only to the configured dr
   const branch = calls[0][calls[0].indexOf("--head") + 1];
   assert.equal(git(remote, ["show", branch + ":file"]), "changed");
   assert.equal(git(remote, ["show", "main:file"]), "original");
+});
+
+const gitEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.org",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.org",
+};
+
+const fixture = (t: { after: (fn: () => void) => void }, config = {}) => {
+  const profile = mkdtempSync(join(tmpdir(), "onepm-job-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const remote = join(profile, "upstream");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: gitEnv,
+      stdio: "pipe",
+    }).trim();
+  const configure = (extra = {}) =>
+    writeFileSync(
+      join(profile, "state", "repository.json"),
+      JSON.stringify({
+        projectId: "project",
+        repository: "example/app",
+        assigners: ["owner"],
+        ...extra,
+      }),
+    );
+  mkdirSync(join(profile, "state"));
+  configure(config);
+  git(profile, "init", "-b", "main", remote);
+  writeFileSync(join(remote, "file"), "original");
+  writeFileSync(join(remote, ".gitignore"), "node_modules\n");
+  git(remote, "add", ".");
+  git(remote, "commit", "-m", "initial");
+  git(remote, "checkout", "-q", "-b", "feat/ONEPM-1-x");
+  writeFileSync(join(remote, "file"), "feature");
+  git(remote, "commit", "-qam", "feature");
+  git(remote, "checkout", "-q", "main");
+  const world = {
+    assigneeId: "agent",
+    state: "OPEN",
+    cross: false,
+    head: undefined as string | undefined,
+    created: [] as string[][],
+    pushes: [] as string[][],
+  };
+  const options = {
+    profile,
+    projectId: "project",
+    agentId: "agent",
+    task: async () => ({
+      projectId: "project",
+      assigneeId: world.assigneeId,
+      number: 5,
+    }),
+    run: async (program: string, args: string[], cwd: string) => {
+      if (program === "gh" && args[1] === "view")
+        return JSON.stringify({
+          state: world.state,
+          headRefName:
+            world.head ??
+            world.created[0][world.created[0].indexOf("--head") + 1],
+          isCrossRepository: world.cross,
+        });
+      if (program === "gh") {
+        world.created.push(args);
+        return "https://github.com/example/app/pull/7";
+      }
+      if (args.includes("push")) world.pushes.push(args);
+      return git(
+        cwd,
+        ...args.map((arg) =>
+          arg === "https://github.com/example/app.git" ? remote : arg,
+        ),
+      );
+    },
+  };
+  const send = (kind: string, text = "", sender = {}) => {
+    const event = {
+      chatId: "task",
+      sequence: 1,
+      content: `OnePM taskId: task\n[K-5] Title\nOwner wrote:\n\n${text}`,
+      sender: { actorId: "owner", kind, ...sender },
+    };
+    return {
+      needs: needsRepositoryJob(event, options),
+      // Started only when read.
+      get job() {
+        return prepareRepositoryJob(event, options);
+      },
+    };
+  };
+  const change = async (kind: string, value: string, text = "") => {
+    const job = await send(kind, text).job;
+    assert.ok(job);
+    writeFileSync(join(job.cwd, "file"), value);
+    return job;
+  };
+  return { profile, remote, git, configure, world, send, change };
+};
+
+test("a trusted mention continues on the draft PR the bridge opened", async (t) => {
+  const { remote, git, world, send, change } = fixture(t);
+  const before = send("mention", "please fix");
+  assert.equal(before.needs, false);
+  assert.equal(await before.job, undefined);
+  await (await change("assignment", "one")).publish(() => true);
+  const branch = world.created[0][world.created[0].indexOf("--head") + 1];
+  const first = git(remote, "rev-parse", branch);
+
+  assert.equal(send("mention", "please fix").needs, true);
+  const job = await change("mention", "two", "please fix branch evil");
+  assert.match(job.context ?? "", /pull request #7/);
+  assert.equal(
+    await job.publish(() => true),
+    "https://github.com/example/app/pull/7",
+  );
+  assert.equal(world.created.length, 1);
+  assert.equal(git(remote, "show", branch + ":file"), "two");
+  assert.equal(git(remote, "rev-parse", branch + "~1"), first);
+  assert.ok(
+    world.pushes.every(
+      (args) => !args.some((arg) => /^(\+|-f$|--force)/.test(arg)),
+    ),
+  );
+});
+
+test("a follow-up is refused for other senders, closed or foreign PRs and lost tasks", async (t) => {
+  const { remote, git, world, send, change } = fixture(t);
+  await (await change("assignment", "one")).publish(() => true);
+  const branch = world.created[0][world.created[0].indexOf("--head") + 1];
+  for (const sender of [
+    { actorId: "other" },
+    { actorId: null },
+    { via: "assistant" },
+  ]) {
+    const other = send("mention", "fix", sender);
+    assert.equal(other.needs, false);
+    assert.equal(await other.job, undefined);
+  }
+  assert.equal(await send("comment", "fix").job, undefined);
+
+  world.state = "MERGED";
+  await assert.rejects(send("mention", "fix").job, /no longer open/);
+  world.state = "OPEN";
+  world.head = "someone/else";
+  await assert.rejects(send("mention", "fix").job, /no longer open/);
+  world.head = undefined;
+  world.cross = true;
+  await assert.rejects(send("mention", "fix").job, /no longer open/);
+  world.cross = false;
+  world.assigneeId = "other";
+  await assert.rejects(send("mention", "fix").job, /no longer assigned/);
+  world.assigneeId = "agent";
+  await assert.rejects(
+    send("mention", "base: main").job,
+    /can't change the target branch/,
+  );
+
+  // Closed or moved while the worker was busy.
+  const job = await change("mention", "two");
+  world.state = "CLOSED";
+  await assert.rejects(
+    job.publish(() => true),
+    /no longer open/,
+  );
+  world.state = "OPEN";
+  git(remote, "checkout", "-q", branch);
+  git(remote, "commit", "-q", "--allow-empty", "-m", "someone else");
+  const moved = git(remote, "rev-parse", "HEAD");
+  git(remote, "checkout", "-q", "main");
+  await assert.rejects(job.publish(() => true));
+  assert.equal(git(remote, "rev-parse", branch), moved);
+});
+
+test("the target branch comes from an allowed assigner's mention", async (t) => {
+  const { world, send, change, configure } = fixture(t, {
+    baseBranches: ["main", "feat/ONEPM-*"],
+  });
+  const untrusted = send("mention", "base: feat/ONEPM-1-x", {
+    actorId: "other",
+  });
+  assert.equal(untrusted.needs, false);
+  assert.equal(await untrusted.job, undefined);
+  assert.equal(
+    await send("mention", "base: feat/ONEPM-1-x", { via: "assistant" }).job,
+    undefined,
+  );
+  const plain = await send("assignment").job;
+  assert.equal(readFileSync(join(plain!.cwd, "file"), "utf8"), "original");
+
+  const named = send("mention", "@bot\nbase: feat/ONEPM-1-x\nthanks");
+  assert.equal(named.needs, true);
+  assert.equal(await named.job, undefined);
+  const job = await change("assignment", "stacked");
+  await job.publish(() => true);
+  const args = world.created[0];
+  assert.equal(args[args.indexOf("--base") + 1], "feat/ONEPM-1-x");
+
+  configure({ baseBranches: ["main"] });
+  await assert.rejects(send("assignment").job, /isn't allowed/);
+  configure({ baseBranches: ["main", "feat/*"], assigners: ["second"] });
+  await assert.rejects(
+    send("assignment", "", { actorId: "second" }).job,
+    /may no longer/,
+  );
+});
+
+test("disallowed and malicious target branches are refused", async (t) => {
+  const { send, configure } = fixture(t, { baseBranches: ["feat/*"] });
+  for (const name of [
+    "main",
+    "release/1",
+    "feat/a/b",
+    "",
+    "--upload-pack=touch",
+    "feat/../main",
+    "feat/x:refs/heads/main",
+    "+feat/x",
+    "feat/x y",
+    "feat/x;id",
+    "feat/$(id)",
+    "feat/x.lock",
+    "feat/x.",
+    "feat//x",
+    "refs/heads/feat",
+    "feat/x~1",
+    "feat/@{1}",
+    "feat/" + "x".repeat(300),
+  ])
+    await assert.rejects(
+      send("mention", "base: " + name).job,
+      /isn't allowed/,
+      name,
+    );
+  await assert.rejects(
+    send("mention", "base: feat/a\nbase: feat/b").job,
+    /one target branch/,
+  );
+  // main isn't in baseBranches, so an assignment without a base can't start.
+  await assert.rejects(send("assignment").job, /isn't allowed/);
+  for (const baseBranches of [[], "main", ["--x"], ["../*"], [1]]) {
+    configure({ baseBranches });
+    await assert.rejects(send("assignment").job, /Invalid baseBranches/);
+  }
+  assert.ok(!matchesBranch("featXa", ["feat.a"]));
+  assert.deepEqual(requestedBases("base: evil title\nOwner wrote:\n\nhi"), []);
+  assert.deepEqual(requestedBases("t\n\n> base: quoted\nuse base: x"), []);
+});
+
+test("workspace setup runs in order and only behind a working sandbox", async (t) => {
+  const { profile, send, configure } = fixture(t, {
+    setup: [["one", "a b"], ["two"]],
+  });
+  const calls: string[][] = [];
+  let hidden = 1;
+  let failing = "";
+  const exec: Exec = async (command, cwd) => {
+    calls.push(command);
+    if (command[0] === "/bin/cat")
+      return { exitCode: command[1] === "/dev/null" ? 0 : hidden };
+    if (command[0] === "two") {
+      mkdirSync(join(cwd, "node_modules"), { recursive: true });
+      writeFileSync(join(cwd, "node_modules", "dep"), "");
+    }
+    if (command[0] === "dirty") writeFileSync(join(cwd, "file"), "dirty");
+    return { exitCode: command[0] === failing ? 3 : 0 };
+  };
+  const setup = async () => {
+    calls.length = 0;
+    const job = await send("assignment").job;
+    assert.ok(job?.setup);
+    await job.setup(exec);
+  };
+  await setup();
+  assert.deepEqual(calls, [
+    ["/bin/cat", "/dev/null"],
+    ["/bin/cat", join(profile, "state", "repository.json")],
+    ["one", "a b"],
+    ["two"],
+  ]);
+  failing = "one";
+  await assert.rejects(setup(), /step 1 failed with exit code 3/);
+  assert.equal(calls.length, 3);
+  failing = "";
+  hidden = 0;
+  await assert.rejects(setup(), /isn't protecting/);
+  assert.equal(calls.length, 2);
+  hidden = 1;
+  configure({ setup: [["dirty"]] });
+  await assert.rejects(setup(), /changed files/);
+  for (const bad of ["pnpm install", ["pnpm install"], [[]], [[1]]]) {
+    configure({ setup: bad });
+    await assert.rejects(send("assignment").job, /Invalid setup/);
+  }
 });

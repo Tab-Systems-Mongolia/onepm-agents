@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { createInbox } from "../../src/repositories/index.ts";
+import { JobRefusal } from "../../src/lib/index.ts";
 import { createScheduler } from "../../src/services/index.ts";
 
 test(
@@ -310,6 +311,82 @@ test(
     assert.deepEqual(replies, [
       "failed tests",
       "Passed\nDraft PR: https://github.com/owner/repo/pull/4",
+    ]);
+  },
+);
+
+test(
+  "job events wait for their own turn, run setup first and post refusals",
+  { timeout: 5000 },
+  async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "onepm-codex-job-events-"));
+    const inbox = createInbox(dir);
+    const steps: string[] = [];
+    const replies: string[] = [];
+    let finishFirst = () => {};
+    const scheduler = createScheduler({
+      inbox,
+      canDeliver: () => true,
+      needsJob: ({ content }) => content !== "chat",
+      prepareJob: async ({ content }) => {
+        if (content === "chat") return;
+        if (content === "refused") throw new JobRefusal("Not allowed here.");
+        return {
+          cwd: dir,
+          context: "Continue PR 4.",
+          label: "Updated PR: ",
+          setup: async (exec) => {
+            steps.push("setup " + (await exec(["x"], dir, 1)).exitCode);
+            if (content === "bad setup") throw new JobRefusal("Setup failed.");
+          },
+          publish: async () => "https://github.com/owner/repo/pull/4",
+        };
+      },
+      getServer: async () => ({
+        openThread: async () => "thread",
+        exec: async () => ({ exitCode: 0 }),
+        startTurn: async (_, text) => {
+          steps.push(text);
+          if (text !== "chat") return "Done\nREADY_FOR_PR";
+          await new Promise<void>((resolve) => (finishFirst = resolve));
+          return "chatted";
+        },
+        steer: async () => assert.fail("a job must not join a running turn"),
+      }),
+      busy: { typingFor: () => null },
+      client: {
+        postComment: async (_, text) => replies.push(text),
+        messageAgent: async () => assert.fail(),
+      },
+      log: () => {},
+    });
+    t.after(() => {
+      scheduler.stop();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    for (const [index, content] of [
+      "chat",
+      "job",
+      "refused",
+      "bad setup",
+    ].entries())
+      inbox.enqueue({ chatId: "task", sequence: index + 1, content });
+    scheduler.wake();
+    while (!steps.length) await delay(5);
+    scheduler.wake();
+    finishFirst();
+    while (replies.length < 4) await delay(10);
+    assert.deepEqual(steps, [
+      "chat",
+      "setup 0",
+      "Continue PR 4.\n\njob",
+      "setup 0",
+    ]);
+    assert.deepEqual(replies, [
+      "chatted",
+      "Done\nUpdated PR: https://github.com/owner/repo/pull/4",
+      "Not allowed here.",
+      "Setup failed.",
     ]);
   },
 );

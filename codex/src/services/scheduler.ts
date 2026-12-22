@@ -5,6 +5,7 @@ import {
   HTTP_SERVER_ERROR,
   HTTP_RATE_LIMIT,
 } from "../constants/index.ts";
+import { JobRefusal } from "../lib/index.ts";
 import { validTaskLimit } from "../repositories/index.ts";
 import type { SchedulerDeps, Slot, QueuedEvent } from "../types/index.ts";
 import {
@@ -18,6 +19,7 @@ import { maskSecrets } from "../../../claude-code/src/lib/maskSecrets.mjs";
 export const createScheduler = ({
   inbox,
   prepareJob,
+  needsJob,
   canDeliver,
   getServer,
   client,
@@ -108,19 +110,30 @@ export const createScheduler = ({
         mark();
         timer = setInterval(mark, typing.keepaliveIntervalMs);
       }
+      if (job?.setup) {
+        if (!server.exec) throw new Error("Workspace setup is unavailable");
+        await job.setup(server.exec);
+        if (stopped || !checkSender(event)) return;
+      }
       // A second event may already be queued before the turn has an ID.
       inbox.markInFlight(event.sequence, true);
-      let final = await server.startTurn(slot.threadId, content, pump);
+      let final = await server.startTurn(
+        slot.threadId,
+        job?.context ? `${job.context}\n\n${content}` : content,
+        pump,
+      );
       slot.finishing = true;
       await slot.steer;
       if (job && final.trimEnd().endsWith("\nREADY_FOR_PR")) {
         final = final.trimEnd().slice(0, -"READY_FOR_PR".length);
         try {
           const url = await job.publish(() => !stopped && canDeliver(event));
-          final += "Draft PR: " + url;
-        } catch {
+          final += (job.label ?? "Draft PR: ") + url;
+        } catch (error) {
           final +=
-            "Draft PR publication could not be confirmed. Check the retained local job and remote branch before retrying.";
+            error instanceof JobRefusal
+              ? error.message
+              : "Draft PR publication could not be confirmed. Check the retained local job and remote branch before retrying.";
         }
       }
       const parts =
@@ -136,13 +149,19 @@ export const createScheduler = ({
           slot.delivered,
           parts.length || peer ? parts : [FAILED_TURN],
         );
-    } catch {
+    } catch (error) {
       slot.finishing = true;
       await slot.steer;
       // A turn may already have performed writes through MCP. Leave a fresh
       // event to the sender rather than replaying a failed turn automatically.
       if (!stopped) {
-        inbox.finish(chatId, slot.delivered, peer ? [] : [FAILED_TURN]);
+        inbox.finish(
+          chatId,
+          slot.delivered,
+          peer
+            ? []
+            : [error instanceof JobRefusal ? error.message : FAILED_TURN],
+        );
         log(`Codex could not complete the turn for ${chatId}`);
       }
     } finally {
@@ -164,6 +183,8 @@ export const createScheduler = ({
         !existing.threadId ||
         !existing.server ||
         existing.delivered.has(event.sequence) ||
+        // It waits for the turn to end and then starts as a job.
+        needsJob?.(event) ||
         !checkSender(event)
       )
         return;

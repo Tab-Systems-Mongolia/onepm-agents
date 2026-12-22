@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { approvalResponse, textInput } from "../lib/index.ts";
 import {
+  HIDDEN_ENV,
   PERMISSION_PROFILE,
   RPC_TIMEOUT_MS,
   TURN_TIMEOUT_MS,
@@ -11,6 +12,7 @@ import {
   MISSING_ROLLOUT,
 } from "../constants/index.ts";
 import type {
+  Exec,
   ServerOptions,
   ActiveTurn,
   PendingRequest,
@@ -25,6 +27,7 @@ export const connectAppServer = ({
   args,
   cwd,
   env,
+  codeMode = () => false,
 }: ServerOptions) => {
   const child = spawn(command, args, {
     cwd,
@@ -59,6 +62,7 @@ export const connectAppServer = ({
   const request = async <M extends keyof ServerResponses>(
     method: M,
     params: object,
+    timeoutMs = rpcTimeoutMs,
   ) => {
     if (closed) throw new Error("Codex app-server is closed");
     const id = ++sequence;
@@ -71,7 +75,7 @@ export const connectAppServer = ({
     });
     const timeout = setTimeout(
       () => reject(new Error(`Codex ${method} timed out`)),
-      rpcTimeoutMs,
+      timeoutMs,
     );
     try {
       send({ id, method, params });
@@ -152,7 +156,7 @@ export const connectAppServer = ({
       developerInstructions: repository
         ? replyInstructions(true) +
           " Implement the assigned task and test it. The bridge manages Git outside this checkout. Do not commit, push or publish yourself. Only after completing and testing the changes, end your summary with READY_FOR_PR on its own line to request a draft pull request. Otherwise explain what remains."
-        : replyInstructions(),
+        : replyInstructions(false, codeMode()),
     };
     if (threadId && loadedThreads.has(threadId)) return threadId;
     // A thread created immediately before a crash might not have a rollout.
@@ -234,6 +238,24 @@ export const connectAppServer = ({
     }
   };
 
+  // Runs in the sandbox of the configured permission profile, like a worker's
+  // own shell. No sandbox option is passed: it would replace that profile.
+  const exec: Exec = (command, directory, timeoutMs) =>
+    request(
+      "command/exec",
+      {
+        command,
+        cwd: directory,
+        timeoutMs,
+        env: Object.fromEntries(
+          Object.keys(env ?? process.env)
+            .filter((name) => HIDDEN_ENV.test(name))
+            .map((name) => [name, null]),
+        ),
+      },
+      timeoutMs + rpcTimeoutMs,
+    );
+
   const ready = request("initialize", {
     capabilities: { experimentalApi: true },
     clientInfo: { name: "onepm_codex_bridge", version: "0.1.0" },
@@ -244,5 +266,13 @@ export const connectAppServer = ({
       throw error;
     });
 
-  return { ready, openThread, startTurn, steer, close, isClosed: () => closed };
+  return {
+    ready,
+    openThread,
+    startTurn,
+    steer,
+    exec,
+    close,
+    isClosed: () => closed,
+  };
 };

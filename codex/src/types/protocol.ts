@@ -3,6 +3,7 @@ export type ServerOptions = {
   args: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  codeMode?: () => boolean;
   turnTimeoutMs?: number;
   rpcTimeoutMs?: number;
 };
@@ -29,6 +30,7 @@ export type ServerResponses = {
   "turn/start": { turn: { id: string } };
   "turn/interrupt": unknown;
   "turn/steer": unknown;
+  "command/exec": { exitCode: number };
 };
 export type ServerMessage = {
   id?: number;

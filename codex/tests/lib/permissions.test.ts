@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { appServerArgs, terminalArgs } from "../../src/lib/index.ts";
+import {
+  CODE_MODE_OFF,
+  CODE_MODE_UNSTARTED,
+  replyInstructions,
+} from "../../src/constants/index.ts";
 
 test("a custom workspace protects its own credentials and all standard OnePM profiles", () => {
   const args = appServerArgs("/srv/custom agent", "/users/service");
@@ -57,4 +62,12 @@ test("terminal and event workers isolate prompts and approvals", () => {
   );
   assert.ok(!terminal.includes("app-server"));
   assert.deepEqual(terminal.slice(-2), ["--ask-for-approval", "on-request"]);
+});
+
+test("a turn without code access answers coding requests with one plain sentence", () => {
+  assert.ok(replyInstructions().includes(CODE_MODE_OFF));
+  assert.match(CODE_MODE_OFF, /repository\.json/);
+  assert.ok(!replyInstructions(false, true).includes(CODE_MODE_OFF));
+  assert.ok(replyInstructions(false, true).includes(CODE_MODE_UNSTARTED));
+  assert.ok(!replyInstructions(true).includes("can't change code"));
 });

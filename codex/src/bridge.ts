@@ -14,6 +14,7 @@ import { createAccessReporter } from "../../claude-code/src/services/accessRepor
 import { createEventFeed } from "../../claude-code/src/services/eventFeed.mjs";
 import { createStateFiles } from "../../claude-code/src/services/stateFiles.mjs";
 import {
+  needsRepositoryJob,
   prepareRepositoryJob,
   connectAppServer,
   connectProfile,
@@ -25,6 +26,7 @@ import {
 } from "./services/index.ts";
 import {
   createInbox,
+  readRepositoryConfig,
   readTaskLimit,
   taskLimitPath,
 } from "./repositories/index.ts";
@@ -84,6 +86,13 @@ const getServer = async () => {
       args: appServerArgs(profileRoot),
       cwd,
       env: codexEnv,
+      codeMode: () => {
+        try {
+          return Boolean(readRepositoryConfig(profileRoot, self.projectId));
+        } catch {
+          return false;
+        }
+      },
     });
   }
   await server.ready;
@@ -95,6 +104,11 @@ const inbox = createInbox(stateDir, (report) => terminal?.report(report));
 const secrets = [apiKey, process.env.OPENAI_API_KEY];
 const scheduler = createScheduler({
   inbox,
+  needsJob: (event) =>
+    needsRepositoryJob(event, {
+      profile: profileRoot,
+      projectId: self.projectId,
+    }),
   prepareJob: (event) =>
     prepareRepositoryJob(event, {
       profile: profileRoot,
@@ -138,6 +152,7 @@ const feed = createEventFeed({
           actorKind: event.actorKind,
           actorSource: event.actorSource,
           kind: event.kind,
+          via: event.via,
         },
         chatId: meta.chat_id,
         taskKey: meta.task_key,

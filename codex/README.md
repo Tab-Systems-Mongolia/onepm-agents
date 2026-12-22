@@ -87,29 +87,69 @@ and its default Codex login. Other files in the account may remain readable.
 A thread can run only when Codex reports the OnePM profile and workspace-write
 policy. Failed peer conversations end silently to avoid automatic reply loops.
 
-## Optional repository work on assignment
+## Optional repository work (code mode)
 
 Disabled by default. Use a dedicated service account with Git author identity,
 GitHub CLI access limited to the intended repository and HTTPS Git credentials
-(`gh auth setup-git`). Keep dependency caches available for offline tests.
-Create `state/repository.json` in the agent profile as its owner, mode 0600:
+(`gh auth setup-git`). Create `state/repository.json` in the agent profile as
+its owner, mode 0600, then restart the bridge:
 
 ```json
-{"projectId":"PROJECT_ID","repository":"OWNER/REPO","assigners":["TRUSTED_ACTOR_ID"]}
+{
+  "projectId": "PROJECT_ID",
+  "repository": "OWNER/REPO",
+  "assigners": ["TRUSTED_ACTOR_ID"],
+  "baseBranches": ["main", "feat/ABC-*"],
+  "setup": [["node", "scripts/prepare-job.mjs"]]
+}
 ```
 
-This grants listed assigners the ability to request code execution and draft
-PRs. Only include trusted IDs already allowed in access.json. Only new
-assignment events qualify. Comments, triggers and peer messages retain the
-normal MCP-only behavior. The task must belong to this project and still be
-assigned to this agent. Delete the file to disable publication.
+`baseBranches` and `setup` are optional. This grants listed assigners the
+ability to request code execution and draft PRs. Only include trusted IDs
+already allowed in access.json. Delete the file to disable code mode.
 
-The bridge checks out main into a new jobs/ directory for each assignment.
-It keeps Git metadata in state/ and uses a fresh Codex thread. The shell
-runs under the existing workspace policy without extra approvals or network.
-A successful worker explicitly requests publication with a final READY_FOR_PR
+**What starts code work.** An assignment by a listed assigner, or a mention by
+one on a task whose pull request this bridge opened. The task must belong to
+this project and still be assigned to this agent. Everything else, including
+mentions OnePM Assistant wrote for someone, stays MCP-only. If asked for code
+there, the agent answers with one sentence about code mode.
+
+**New work.** The bridge checks out the target branch into a new jobs/
+directory. It keeps Git metadata in state/ and uses a fresh Codex thread. The
+shell runs under the existing workspace policy without extra approvals or
+network. A successful worker requests publication with a final READY_FOR_PR
 line. The host stages non-ignored files, checks the diff and assignment,
 pushes a new onepm/task-* branch and opens a draft PR. It never merges.
+
+**Follow-up on the same PR.** The bridge records the branch and number of each
+PR it opens in `state/repository-tasks.json`, which workers can't read or
+write. A mention continues from that branch and adds commits to it. The PR must
+still be open. Pushes are never forced, so it can't rebase, and a push fails if
+the branch moved while the worker was busy. Branch names in comments are ignored.
+
+**Target branch.** The default is `main`. To use another, a listed assigner
+first mentions the agent in a comment with this on a line of its own, and then
+assigns the task:
+
+```text
+base: feat/ABC-12-parent
+```
+
+The name must match `baseBranches`, where `*` stands for any characters except
+`/`. Without that key only `main` is allowed. The latest accepted line stays in
+force for the task. It has to be a mention: OnePM authenticates who sent an
+event, while its comment list doesn't show when a comment was imported under
+someone's account. The target of an open PR can't be changed this way.
+
+**Workspace setup.** Up to five commands, each an argument list rather than a
+shell line, run in order before the worker starts. Dependency scripts are
+untrusted code, so they run through Codex in the worker's own sandbox: no
+network, credentials or access to state/. Before the first one the bridge checks
+that the sandbox hides its state. Tools that download packages or write to a
+cache outside the job directory fail: `pnpm install --offline` does, because
+pnpm writes to its store. A failed step, or one that changes files Git tracks or
+doesn't ignore, stops the job. No `.env` file is ever copied.
+
 The marker is a worker declaration, not independent test verification.
 Review CI and changes before merging. GitHub workflow, key and environment
 files are blocked. This is not a secret scanner. Only use trusted projects

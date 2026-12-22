@@ -1,15 +1,38 @@
 import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { readFile, mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import type { QueuedEvent } from "../types/index.ts";
+import { promisify } from "node:util";
+import {
+  COMMAND_TIMEOUT_MS,
+  DEFAULT_BASE,
+  PRIVATE_DIR_MODE,
+  PROTECTED_FILES,
+  SETUP_TIMEOUT_MS,
+} from "../constants/index.ts";
+import {
+  isSafeBranch,
+  JobRefusal,
+  matchesBranch,
+  requestedBases,
+} from "../lib/index.ts";
+import {
+  createRepositoryTasks,
+  readRepositoryConfig,
+  repositoryConfigPath,
+} from "../repositories/index.ts";
+import type {
+  Exec,
+  QueuedEvent,
+  RepositoryJob,
+  RepositoryPull,
+} from "../types/index.ts";
 
 const execute = promisify(execFile);
 const command = async (program: string, args: string[], cwd: string) =>
   (
     await execute(program, args, {
       cwd,
-      timeout: 120000,
+      timeout: COMMAND_TIMEOUT_MS,
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
@@ -32,39 +55,95 @@ type Options = {
   run?: typeof command;
 };
 
+// Events name the actor OnePM authenticated. The comment list doesn't say
+// when a comment was imported under someone's account, so authority is only
+// ever taken from an event. Words the Assistant wrote carry none.
+const trustedRequest = (
+  event: QueuedEvent,
+  { profile, projectId }: Pick<Options, "profile" | "projectId">,
+) => {
+  const { kind, actorId, via } = event.sender ?? {};
+  if ((kind !== "assignment" && kind !== "mention") || !actorId) return;
+  if (kind === "mention" && via) return;
+  const config = readRepositoryConfig(profile, projectId);
+  if (!config?.assigners.includes(actorId)) return;
+  return { kind, actorId, config };
+};
+
+// Whether the event needs a turn of its own, not a place in a running one.
+export const needsRepositoryJob = (
+  event: QueuedEvent,
+  options: Pick<Options, "profile" | "projectId">,
+) => {
+  try {
+    const request = trustedRequest(event, options);
+    if (!request) return false;
+    return (
+      request.kind === "assignment" ||
+      requestedBases(event.content).length > 0 ||
+      Boolean(createRepositoryTasks(options.profile).get(event.chatId).pull)
+    );
+  } catch {
+    // prepareRepositoryJob reports the broken file.
+    return true;
+  }
+};
+
+const singleBase = (content: string, patterns: string[]) => {
+  const bases = requestedBases(content);
+  if (!bases.length) return;
+  if (bases.length > 1)
+    throw new JobRefusal("Name one target branch only. I did not start.");
+  if (!matchesBranch(bases[0], patterns))
+    throw new JobRefusal(
+      "That target branch isn't allowed by baseBranches in this agent's repository.json. I did not start.",
+    );
+  return bases[0];
+};
+
 export const prepareRepositoryJob = async (
   event: QueuedEvent,
   { profile, projectId, agentId, task, run = command }: Options,
-) => {
-  if (event.sender?.kind !== "assignment" || !event.sender.actorId) return;
-  const actor = event.sender.actorId;
-  const file = join(profile, "state", "repository.json");
-  const readConfig = async () => {
-    const raw = await readFile(file, "utf8").catch(
-      (err: NodeJS.ErrnoException) => {
-        if (err.code === "ENOENT") return "null";
-        throw err;
-      },
-    );
-    const config = JSON.parse(raw);
-    if (
-      !config ||
-      !projectId ||
-      config.projectId !== projectId ||
-      !Array.isArray(config.assigners) ||
-      !config.assigners.includes(actor)
-    )
+): Promise<RepositoryJob | undefined> => {
+  const request = trustedRequest(event, { profile, projectId });
+  if (!request) return;
+  const { kind, actorId, config } = request;
+  const repo = config.repository;
+  const tasks = createRepositoryTasks(profile);
+  const record = tasks.get(event.chatId);
+
+  let pull: RepositoryPull | undefined;
+  let base = DEFAULT_BASE;
+  if (kind === "mention") {
+    const requested = singleBase(event.content, config.baseBranches);
+    pull = record.pull;
+    if (!pull) {
+      if (requested)
+        tasks.update(event.chatId, { base: { branch: requested, actorId } });
       return;
-    const repo: unknown = config.repository;
-    if (
-      typeof repo !== "string" ||
-      !/^[a-z0-9][a-z0-9-]*\/[a-z0-9_][a-z0-9_.-]*$/i.test(repo)
-    )
-      throw new Error("Invalid GitHub repository");
-    return repo;
-  };
-  const repo = await readConfig();
-  if (!repo) return;
+    }
+    if (requested)
+      throw new JobRefusal(
+        "I can't change the target branch of a pull request I already opened. Mention me again without the base line to continue on it.",
+      );
+    if (pull.repository !== repo || !isSafeBranch(pull.branch))
+      throw new JobRefusal(
+        "The pull request I opened for this task belongs to another repository. I did not start.",
+      );
+  } else {
+    if (record.base) {
+      if (!config.assigners.includes(record.base.actorId))
+        throw new JobRefusal(
+          "The person who chose this task's target branch may no longer do so. Mention me with a new base line, then assign the task again.",
+        );
+      base = record.base.branch;
+    }
+    if (!matchesBranch(base, config.baseBranches))
+      throw new JobRefusal(
+        `The target branch ${base} isn't allowed by baseBranches in this agent's repository.json. Mention me with an allowed base line, then assign the task again.`,
+      );
+  }
+
   const assigned = async () => {
     const current = await task(event.chatId);
     const assignee =
@@ -75,18 +154,49 @@ export const prepareRepositoryJob = async (
       !Number.isSafeInteger(current.number) ||
       current.number < 1
     )
-      throw new Error("Assignment changed");
+      throw new JobRefusal(
+        "This task is no longer assigned to me, so I left the code alone.",
+      );
     return current.number;
   };
   const number = await assigned();
+
   const root = join(profile, "jobs");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const cwd = await mkdtemp(join(root, "task-" + number + "-"));
+  await mkdir(root, { recursive: true, mode: PRIVATE_DIR_MODE });
   // Git metadata stays in the profile's denied state tree. Never execute
   // worker-provided hooks, commands, remotes, or PR arguments on the host.
   const metadata = await mkdtemp(join(profile, "state", "git-"));
+  const checkOpen = async ({ number: id, branch: head }: RepositoryPull) => {
+    const found = JSON.parse(
+      await run(
+        "gh",
+        [
+          "pr",
+          "view",
+          String(id),
+          "--repo",
+          "github.com/" + repo,
+          "--json",
+          "state,headRefName,isCrossRepository",
+        ],
+        metadata,
+      ),
+    );
+    if (
+      found.state !== "OPEN" ||
+      found.headRefName !== head ||
+      found.isCrossRepository !== false
+    )
+      throw new JobRefusal(
+        "The pull request I opened for this task is no longer open. Assign the task to me again to start a new one.",
+      );
+  };
+  if (pull) await checkOpen(pull);
+
+  const cwd = await mkdtemp(join(root, "task-" + number + "-"));
   const remote = "https://github.com/" + repo + ".git";
-  const branch = "onepm/task-" + number + "-" + metadata.slice(-6);
+  const branch =
+    pull?.branch ?? "onepm/task-" + number + "-" + metadata.slice(-6);
   const git = (...args: string[]) =>
     run(
       "git",
@@ -100,20 +210,54 @@ export const prepareRepositoryJob = async (
       metadata,
     );
   await git("init", "--quiet");
-  await git("fetch", "--depth=1", remote, "refs/heads/main");
+  await git(
+    "fetch",
+    "--depth=1",
+    remote,
+    "refs/heads/" + (pull?.branch ?? base),
+  );
   await git("checkout", "--detach", "FETCH_HEAD");
   const title =
     event.taskKey && /^[A-Za-z0-9_]+-\d+$/.test(event.taskKey)
       ? event.taskKey
       : "Task " + number;
+
+  const setup = async (exec: Exec) => {
+    // Fail closed: these commands run repository code, so first prove that
+    // the sandbox works and hides the bridge's own state.
+    const cat = async (path: string) =>
+      (await exec(["/bin/cat", path], cwd, COMMAND_TIMEOUT_MS)).exitCode;
+    if (
+      (await cat("/dev/null")) !== 0 ||
+      (await cat(repositoryConfigPath(profile))) === 0
+    )
+      throw new JobRefusal(
+        "The workspace setup sandbox isn't protecting this agent's files. I did not start.",
+      );
+    for (const [index, step] of config.setup.entries()) {
+      const { exitCode } = await exec(step, cwd, SETUP_TIMEOUT_MS);
+      if (exitCode !== 0)
+        throw new JobRefusal(
+          `Workspace setup step ${index + 1} failed with exit code ${exitCode}. I did not start.`,
+        );
+    }
+    if (await git("status", "--porcelain"))
+      throw new JobRefusal(
+        "Workspace setup changed files that Git tracks or doesn't ignore. I did not start.",
+      );
+  };
+
   const publish = async (allowed: () => boolean) => {
     const check = async () => {
+      const current = trustedRequest(event, { profile, projectId })?.config;
       if (
-        (await readConfig()) !== repo ||
+        current?.repository !== repo ||
+        (!pull && !matchesBranch(base, current.baseBranches)) ||
         (await assigned()) !== number ||
         !allowed()
       )
         throw new Error("Publication disabled");
+      if (pull) await checkOpen(pull);
     };
     await check();
     await git("add", "-A");
@@ -121,18 +265,18 @@ export const prepareRepositoryJob = async (
       .split("\0")
       .filter(Boolean);
     if (!paths.length) throw new Error("No changes");
-    if (
-      paths.some((p) =>
-        /(^|\/)(\.github|\.gitmodules|\.env[^/]*|\.npmrc|\.ssh|[^/]*\.(pem|key))(\/|$)/i.test(
-          p,
-        ),
-      )
-    )
+    if (paths.some((path) => PROTECTED_FILES.test(path)))
       throw new Error("Protected files");
     await git("diff", "--cached", "--check");
-    await git("commit", "-m", title + " implementation");
+    await git(
+      "commit",
+      "-m",
+      title + (pull ? " follow-up" : " implementation"),
+    );
     await check();
+    // Never forced: GitHub refuses it when the branch moved meanwhile.
     await git("push", remote, "HEAD:refs/heads/" + branch);
+    if (pull) return `https://github.com/${repo}/pull/${pull.number}`;
     await check();
     const url = await run(
       "gh",
@@ -142,7 +286,7 @@ export const prepareRepositoryJob = async (
         "--repo",
         "github.com/" + repo,
         "--base",
-        "main",
+        base,
         "--head",
         branch,
         "--draft",
@@ -155,14 +299,28 @@ export const prepareRepositoryJob = async (
       ],
       metadata,
     );
+    const id = url.split("/pull/")[1];
     if (
       !url
         .toLowerCase()
         .startsWith("https://github.com/" + repo.toLowerCase() + "/pull/") ||
-      !/^\d+$/.test(url.split("/pull/")[1])
+      !/^\d+$/.test(id)
     )
       throw new Error("Unexpected PR response");
+    tasks.update(event.chatId, {
+      pull: { repository: repo, branch, number: Number(id) },
+    });
     return url;
   };
-  return { cwd, publish };
+  return {
+    cwd,
+    publish,
+    ...(config.setup.length ? { setup } : {}),
+    ...(pull
+      ? {
+          label: "Updated PR: ",
+          context: `This checkout is the branch of pull request #${pull.number}, which you opened earlier for this task. Make the requested follow-up changes on top of it. READY_FOR_PR adds them to that pull request.`,
+        }
+      : {}),
+  };
 };
