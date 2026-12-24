@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { SERVER_INSTRUCTIONS } from "../src/constants/channel.mjs";
+import { serverInstructions } from "../src/lib/serverInstructions.mjs";
+
+const SERVER_INSTRUCTIONS = serverInstructions();
 
 describe("SERVER_INSTRUCTIONS", () => {
   it("says how to mention someone in a reply", () => {

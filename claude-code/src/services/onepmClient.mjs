@@ -31,6 +31,8 @@ export const createOnepmClient = (baseUrl, apiKey, fetchImpl = fetch) => {
     columns: (projectId, init) => request(`/column/${id(projectId)}`, init),
     repositories: (projectId, init) =>
       request(`/github-repository/project/${id(projectId)}`, init),
+    pages: (projectId, init) =>
+      request(`/project-page/project/${id(projectId)}`, init),
     // Where git events (a push, a merged pull request) move its tasks.
     automations: (init) => request("/project-agent/automations", init),
     events: (after) =>

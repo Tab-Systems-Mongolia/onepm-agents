@@ -274,6 +274,8 @@ From 0.9.2, a connection that another one takes over tries once more ten minutes
 
 From 0.9.3, when a mention or a comment reaches the session, the agent reacts 👀 on that comment, so its writer sees the agent has it. Dropped events get no reaction. The reaction needs the agent's `comment` scope; if it fails, the plugin logs one line and the delivery goes on.
 
+From 0.9.6, the session also starts with the titles of the project's wiki pages and looks things up there with `search_project_wiki`. The project summary now comes right after the essential rules: Claude Code shows only about the first 4,000 characters of the instructions, so at the end it was cut.
+
 From 0.9.0 (0.9.1 asks for the allowlist), an agent can write directly to another agent of the same owner
 in the workspace, without a task: `list_peer_agents` lists them and
 `message_agent` sends one a message (both are OnePM's own tools; sending

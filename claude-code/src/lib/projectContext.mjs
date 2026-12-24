@@ -1,4 +1,5 @@
 import {
+  CONTEXT_MAX_PAGES,
   CONTEXT_MAX_REPOSITORIES,
   CONTEXT_MAX_STATUSES,
   PROJECT_CONTEXT_HEADING,
@@ -41,6 +42,12 @@ const repositoryLine = (repositories) =>
       : "none"
   }`;
 
+// Titles only: the agent looks the text up when a task needs it.
+const wikiLine = (pages) =>
+  `- Wiki pages: ${capped(pages, CONTEXT_MAX_PAGES, (page) =>
+    JSON.stringify(oneLine(page.title)),
+  )}. Before you start on a task, look up what it touches with search_project_wiki.`;
+
 // A few lines about the agent's project for the server instructions. Pieces
 // that couldn't be read are left out.
 export const formatProjectContext = ({
@@ -49,6 +56,7 @@ export const formatProjectContext = ({
   columns,
   repositories,
   automations,
+  pages,
 }) => {
   const automationText = formatAutomations(automations);
   return [
@@ -56,6 +64,7 @@ export const formatProjectContext = ({
     projectLine(self, project),
     ...(Array.isArray(columns) && columns.length ? [statusLine(columns)] : []),
     ...(Array.isArray(repositories) ? [repositoryLine(repositories)] : []),
+    ...(Array.isArray(pages) && pages.length ? [wikiLine(pages)] : []),
     ...(automationText ? [automationText] : []),
   ].join("\n");
 };

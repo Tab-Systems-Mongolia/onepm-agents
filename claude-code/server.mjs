@@ -25,7 +25,6 @@ import {
   CHANNEL_METHOD,
   IDLE_INSTRUCTIONS,
   LOG_PREFIX,
-  SERVER_INSTRUCTIONS,
   SERVER_NAME,
   SERVER_VERSION,
 } from "./src/constants/channel.mjs";
@@ -41,6 +40,7 @@ import {
   TASK_SLOT_HOLD_MS,
 } from "./src/constants/onepm.mjs";
 import { resolveConfig } from "./src/lib/config.mjs";
+import { serverInstructions } from "./src/lib/serverInstructions.mjs";
 import { chatIdOf } from "./src/lib/agentChat.mjs";
 import { deliveryBusyMs } from "./src/lib/deliveryBusy.mjs";
 import { errorMessage } from "./src/lib/errorMessage.mjs";
@@ -177,9 +177,7 @@ mcp = new Server(
     },
     instructions: idleReason
       ? `${IDLE_INSTRUCTIONS}\n\n${idleReason}`
-      : context
-        ? `${SERVER_INSTRUCTIONS}\n\n${context.summary}`
-        : SERVER_INSTRUCTIONS,
+      : serverInstructions(context?.summary),
   },
 );
 
